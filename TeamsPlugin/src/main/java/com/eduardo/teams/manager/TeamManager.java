@@ -1,6 +1,7 @@
 package com.eduardo.teams.manager;
 
 import com.eduardo.teams.TeamsPlugin;
+import com.eduardo.teams.base.BaseManager;
 import com.eduardo.teams.model.Team;
 import com.eduardo.teams.voice.TeamVoicechatIntegration;
 import net.kyori.adventure.text.Component;
@@ -72,10 +73,22 @@ public class TeamManager {
     private File storageFile;
     private FileConfiguration storageConfig;
     private TeamVoicechatIntegration voicechatIntegration;
+    private BaseManager baseManager;
 
     public TeamManager(TeamsPlugin plugin) {
         this.plugin = plugin;
         loadTeams();
+    }
+
+    public void setBaseManager(BaseManager baseManager) {
+        this.baseManager = baseManager;
+        if (baseManager != null) {
+            for (BaseManager.TeamBase base : new ArrayList<>(baseManager.getAllBases())) {
+                if (getTeamByName(base.getTeamKey()) == null && getTeamByName(base.getTeamDisplayName()) == null) {
+                    baseManager.removeBase(base.getTeamKey());
+                }
+            }
+        }
     }
 
     public void setVoicechatIntegration(TeamVoicechatIntegration voicechatIntegration) {
@@ -176,6 +189,9 @@ public class TeamManager {
     public void disbandTeam(Team team) {
         if (voicechatIntegration != null) {
             voicechatIntegration.removeTeamGroup(team);
+        }
+        if (baseManager != null) {
+            baseManager.removeBase(team.getName());
         }
         unregisterScoreboardTeam(team);
         teamsByName.remove(team.getName().toLowerCase(Locale.ROOT));

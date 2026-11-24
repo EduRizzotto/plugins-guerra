@@ -151,6 +151,7 @@ public final class TeamsPlugin extends JavaPlugin {
         ZoneCommand safezoneCommand = new ZoneCommand(this.zoneManager, true);
 
         this.baseManager = new BaseManager(this);
+        this.teamManager.setBaseManager(this.baseManager);
         BaseCommand baseCommand = new BaseCommand(this.baseManager, this.teamManager);
 
         this.ctfManager = new CtfManager(this, this.teamManager, this.baseManager);
