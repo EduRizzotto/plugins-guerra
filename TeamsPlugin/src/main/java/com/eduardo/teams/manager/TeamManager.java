@@ -56,6 +56,7 @@ public class TeamManager {
     public static final int POINTS_HUNT_SURVIVE = 40;
     public static final int POINTS_RELIC_WIN = 60;
     public static final int POINTS_KOTH_WIN = 50;
+    public static final int POINTS_BATTLE_ROYALE_WIN = 500;
 
     private static final long COMBAT_TAG_DURATION_MS = 15_000L;
     private static final long PVP_KILL_COOLDOWN_MS = 5L * 60L * 1000L; // 5 minutos por vitima

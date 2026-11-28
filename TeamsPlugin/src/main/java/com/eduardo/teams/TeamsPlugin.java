@@ -7,6 +7,9 @@ import com.eduardo.teams.aura.AuraCommand;
 import com.eduardo.teams.aura.AuraGui;
 import com.eduardo.teams.aura.AuraListener;
 import com.eduardo.teams.aura.AuraManager;
+import com.eduardo.teams.battleroyale.BattleRoyaleCommand;
+import com.eduardo.teams.battleroyale.BattleRoyaleListener;
+import com.eduardo.teams.battleroyale.BattleRoyaleManager;
 import com.eduardo.teams.base.BaseCommand;
 import com.eduardo.teams.base.BaseListener;
 import com.eduardo.teams.base.BaseManager;
@@ -89,6 +92,7 @@ public final class TeamsPlugin extends JavaPlugin {
     private CtfManager ctfManager;
     private EndStormManager endStormManager;
     private NetherStormManager netherStormManager;
+    private BattleRoyaleManager battleRoyaleManager;
     private CombatListener combatListener;
 
     @Override
@@ -161,6 +165,10 @@ public final class TeamsPlugin extends JavaPlugin {
         this.netherStormManager = new NetherStormManager(this, this.teamManager);
         this.netherStormManager.setCompassManager(this.compassManager);
         NetherStormCommand netherStormCommand = new NetherStormCommand(this.netherStormManager);
+
+        this.battleRoyaleManager = new BattleRoyaleManager(this, this.teamManager);
+        this.battleRoyaleManager.setCompassManager(this.compassManager);
+        BattleRoyaleCommand battleRoyaleCommand = new BattleRoyaleCommand(this.battleRoyaleManager);
 
         PluginCommand cmd = getCommand("team");
         if (cmd != null) {
@@ -298,6 +306,12 @@ public final class TeamsPlugin extends JavaPlugin {
             netherStormCmd.setTabCompleter(netherStormCommand);
         }
 
+        PluginCommand brCmd = getCommand("battleroyale");
+        if (brCmd != null) {
+            brCmd.setExecutor(battleRoyaleCommand);
+            brCmd.setTabCompleter(battleRoyaleCommand);
+        }
+
         TrackerHornListener hornListener = new TrackerHornListener(this.trackerHornManager, this.teamManager);
         hornListener.setQuestManager(this.questManager);
 
@@ -326,6 +340,7 @@ public final class TeamsPlugin extends JavaPlugin {
         pm.registerEvents(new CtfListener(this.ctfManager), this);
         pm.registerEvents(new EndStormListener(this.endStormManager), this);
         pm.registerEvents(new NetherStormListener(this.netherStormManager), this);
+        pm.registerEvents(new BattleRoyaleListener(this, this.battleRoyaleManager), this);
         pm.registerEvents(new EventCompassListener(this.compassManager, null), this);
 
         BukkitVoicechatService vcService = getServer().getServicesManager().load(BukkitVoicechatService.class);
@@ -364,6 +379,9 @@ public final class TeamsPlugin extends JavaPlugin {
         }
         if (this.netherStormManager != null) {
             this.netherStormManager.shutdown();
+        }
+        if (this.battleRoyaleManager != null) {
+            this.battleRoyaleManager.shutdown();
         }
         if (this.doomManager != null) {
             this.doomManager.shutdown();

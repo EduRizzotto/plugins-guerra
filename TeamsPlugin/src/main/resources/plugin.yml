@@ -89,6 +89,10 @@ commands:
     description: Invoca ou gerencia o evento Tempestade do Nether / Fenda Infernal (apenas OP/admin).
     aliases: [netherstorm, fendanether]
     usage: /tempestadenether [aqui|status|parar]
+  battleroyale:
+    description: Inicia ou controla a Grande Final Battle Royale com barreira de borda (-2000 a 2000 -> 1000 -> 500 -> 100 -> 20) valendo +500 pontos (apenas OP/admin).
+    aliases: [br, finalguerra, royale]
+    usage: /battleroyale [iniciar|aqui|diminuir|fase|borda|status|finalizar|parar]
 permissions:
   teams.admin:
     description: Permite pegar e gerenciar as molduras de placar do servidor.
