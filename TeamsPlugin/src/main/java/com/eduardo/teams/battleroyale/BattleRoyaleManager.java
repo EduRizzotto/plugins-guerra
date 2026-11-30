@@ -94,7 +94,7 @@ public class BattleRoyaleManager {
     private double savedDamageAmount = 0.2;
     private double savedDamageBuffer = 5.0;
     private int savedWarningDistance = 5;
-    private int savedWarningTimeTicks = 300;
+    private int savedWarningTimeSeconds = 15;
 
     private int stageIndex = 0; // 0..4 correspondente a STAGE_RADII
     private PhaseState phaseState = PhaseState.HOLDING;
@@ -217,7 +217,7 @@ public class BattleRoyaleManager {
         this.savedDamageAmount = border.getDamageAmount();
         this.savedDamageBuffer = border.getDamageBuffer();
         this.savedWarningDistance = border.getWarningDistance();
-        this.savedWarningTimeTicks = border.getWarningTimeTicks();
+        this.savedWarningTimeSeconds = border.getWarningTime();
 
         // Configura a WorldBorder inicial (-2000 ate +2000 => diametro 4000)
         int initialRadius = STAGE_RADII[0];
@@ -227,7 +227,7 @@ public class BattleRoyaleManager {
         border.setDamageAmount(0.0);
         border.setDamageBuffer(0.0);
         border.setWarningDistance(25);
-        border.setWarningTimeTicks(15 * 20);
+        border.setWarningTime(15);
 
         this.stageIndex = 0;
         this.phaseState = PhaseState.HOLDING;
@@ -423,7 +423,7 @@ public class BattleRoyaleManager {
             this.phaseState = PhaseState.MANUAL_CUSTOM;
             this.phaseTimerSeconds = 0;
         } else {
-            border.changeSize(safeRadius * 2.0, safeSec * 20L);
+            border.setSize(safeRadius * 2.0, safeSec);
             this.phaseState = PhaseState.MANUAL_CUSTOM;
             this.phaseTimerSeconds = safeSec;
         }
@@ -453,7 +453,7 @@ public class BattleRoyaleManager {
             return;
         }
 
-        border.changeSize(nextRadius * 2.0, shrinkSec * 20L);
+        border.setSize(nextRadius * 2.0, shrinkSec);
         this.stageIndex = nextStageIdx - 1;
         this.phaseState = PhaseState.SHRINKING;
         this.phaseTimerSeconds = shrinkSec;
@@ -828,7 +828,7 @@ public class BattleRoyaleManager {
             border.setDamageAmount(this.savedDamageAmount);
             border.setDamageBuffer(this.savedDamageBuffer);
             border.setWarningDistance(this.savedWarningDistance);
-            border.setWarningTimeTicks(this.savedWarningTimeTicks);
+            border.setWarningTime(this.savedWarningTimeSeconds);
         }
 
         // Restaura ao modo SURVIVAL todos os jogadores que foram colocados em SPECTATOR pelo evento
