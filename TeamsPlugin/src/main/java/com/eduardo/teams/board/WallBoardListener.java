@@ -36,10 +36,22 @@ public class WallBoardListener implements Listener {
     private final TeamsPlugin plugin;
     private final WallBoardManager boardManager;
     private final Map<UUID, Long> clickCooldowns = new HashMap<>();
+    private boolean refreshScheduled = false;
 
     public WallBoardListener(TeamsPlugin plugin, WallBoardManager boardManager) {
         this.plugin = plugin;
         this.boardManager = boardManager;
+    }
+
+    private void scheduleRefreshDebounced(long delayTicks) {
+        if (refreshScheduled || !plugin.isEnabled()) {
+            return;
+        }
+        refreshScheduled = true;
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            refreshScheduled = false;
+            boardManager.refreshAllBoards();
+        }, delayTicks);
     }
 
     private boolean checkDebounce(UUID playerUuid, long cooldownMs) {
@@ -224,17 +236,17 @@ public class WallBoardListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerDeath(PlayerDeathEvent event) {
-        Bukkit.getScheduler().runTaskLater(plugin, boardManager::refreshAllBoards, 2L);
+        scheduleRefreshDebounced(4L);
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerJoin(PlayerJoinEvent event) {
-        Bukkit.getScheduler().runTaskLater(plugin, boardManager::refreshAllBoards, 10L);
+        scheduleRefreshDebounced(10L);
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerQuit(PlayerQuitEvent event) {
-        Bukkit.getScheduler().runTaskLater(plugin, boardManager::refreshAllBoards, 5L);
+        scheduleRefreshDebounced(5L);
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

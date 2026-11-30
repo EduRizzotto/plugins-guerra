@@ -1,5 +1,6 @@
 package com.eduardo.teams.zone;
 
+import com.eduardo.teams.battleroyale.BattleRoyaleManager;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.GameMode;
@@ -40,9 +41,18 @@ import org.bukkit.projectiles.ProjectileSource;
 public class ZoneListener implements Listener {
 
     private final ZoneManager zoneManager;
+    private BattleRoyaleManager battleRoyaleManager;
 
     public ZoneListener(ZoneManager zoneManager) {
         this.zoneManager = zoneManager;
+    }
+
+    public void setBattleRoyaleManager(BattleRoyaleManager battleRoyaleManager) {
+        this.battleRoyaleManager = battleRoyaleManager;
+    }
+
+    private boolean isPvpForcedByBattleRoyale() {
+        return battleRoyaleManager != null && battleRoyaleManager.isActive();
     }
 
     private boolean canBypassBuild(Player player) {
@@ -200,6 +210,9 @@ public class ZoneListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onPvpDamage(EntityDamageByEntityEvent event) {
+        if (isPvpForcedByBattleRoyale()) {
+            return;
+        }
         if (!(event.getEntity() instanceof Player victim)) {
             return;
         }
@@ -215,6 +228,9 @@ public class ZoneListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onPotionSplash(PotionSplashEvent event) {
+        if (isPvpForcedByBattleRoyale()) {
+            return;
+        }
         ProjectileSource source = event.getPotion().getShooter();
         if (!(source instanceof Player thrower)) {
             return;

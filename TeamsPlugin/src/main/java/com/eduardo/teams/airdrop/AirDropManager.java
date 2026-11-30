@@ -139,9 +139,9 @@ public class AirDropManager {
         // Task de 1 em 1 segundo para atualizar os hologramas, partículas e destrancar caixas
         this.tickTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tickActiveDrops, 20L, 20L);
 
-        // Task de 1 em 1 hora para cair um AirDrop automatico se houver jogadores online
+        // Task de 1 em 1 hora para cair um AirDrop automatico se houver jogadores online (pausa durante o Battle Royale Final)
         this.hourlyTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
-            if (Bukkit.getOnlinePlayers().isEmpty()) {
+            if (Bukkit.getOnlinePlayers().isEmpty() || plugin.isBattleRoyaleActive()) {
                 return;
             }
             World world = getDefaultOverworld();
@@ -210,11 +210,15 @@ public class AirDropManager {
         ThreadLocalRandom rng = ThreadLocalRandom.current();
         Location chosen = null;
 
-        for (int attempt = 0; attempt < 30; attempt++) {
+        // 1. Prioriza chunks ja carregados na RAM para nunca causar pico de geracao sincrona no Terralith
+        for (int attempt = 0; attempt < 40; attempt++) {
             double angle = rng.nextDouble(0, Math.PI * 2);
             double dist = rng.nextDouble(MIN_RADIUS, MAX_RADIUS);
             int x = center.getBlockX() + (int) Math.round(Math.cos(angle) * dist);
             int z = center.getBlockZ() + (int) Math.round(Math.sin(angle) * dist);
+            if (!world.isChunkLoaded(x >> 4, z >> 4)) {
+                continue;
+            }
 
             Block highest = world.getHighestBlockAt(x, z);
             Material surfaceType = highest.getType();
@@ -222,9 +226,26 @@ public class AirDropManager {
                 continue;
             }
 
-            Location chestLoc = highest.getLocation().add(0, 1, 0).toBlockLocation();
-            chosen = chestLoc;
+            chosen = highest.getLocation().add(0, 1, 0).toBlockLocation();
             break;
+        }
+
+        // 2. Fallback leve: no maximo 3 tentativas perto do spawn se nenhum chunk carregado na faixa serviu
+        if (chosen == null) {
+            for (int attempt = 0; attempt < 3; attempt++) {
+                double angle = rng.nextDouble(0, Math.PI * 2);
+                double dist = rng.nextDouble(MIN_RADIUS, 260);
+                int x = center.getBlockX() + (int) Math.round(Math.cos(angle) * dist);
+                int z = center.getBlockZ() + (int) Math.round(Math.sin(angle) * dist);
+
+                Block highest = world.getHighestBlockAt(x, z);
+                Material surfaceType = highest.getType();
+                if (surfaceType == Material.WATER || surfaceType == Material.LAVA || surfaceType.isAir()) {
+                    continue;
+                }
+                chosen = highest.getLocation().add(0, 1, 0).toBlockLocation();
+                break;
+            }
         }
 
         if (chosen == null) {

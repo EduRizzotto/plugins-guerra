@@ -57,8 +57,8 @@ public class BattleRoyaleListener implements Listener {
             brManager.markPutIntoSpectator(player.getUniqueId());
             Bukkit.getScheduler().runTaskLater(plugin, () -> {
                 if (brManager.isActive() && player.isOnline()) {
-                    player.teleport(specLoc);
                     player.setGameMode(GameMode.SPECTATOR);
+                    player.teleportAsync(specLoc);
                     player.sendMessage(Component.text("💀 Você foi eliminado do Battle Royale! Agora você está assistindo a Grande Final como Espectador.", NamedTextColor.YELLOW));
                 }
             }, 1L);

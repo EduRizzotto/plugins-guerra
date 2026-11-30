@@ -306,6 +306,9 @@ public class HuntManager {
     }
 
     private void checkScheduledHuntTrigger() {
+        if (plugin.isBattleRoyaleActive()) {
+            return;
+        }
         int currentMinuteOfDay = LocalTime.now().getHour() * 60 + LocalTime.now().getMinute();
         for (int i = 0; i < scheduledMinutesOfDay.size(); i++) {
             if (triggeredScheduleIndices.contains(i)) {

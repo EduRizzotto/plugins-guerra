@@ -169,6 +169,7 @@ public final class TeamsPlugin extends JavaPlugin {
 
         this.battleRoyaleManager = new BattleRoyaleManager(this, this.teamManager);
         this.battleRoyaleManager.setCompassManager(this.compassManager);
+        this.battleRoyaleManager.setHuntManager(this.huntManager);
         BattleRoyaleCommand battleRoyaleCommand = new BattleRoyaleCommand(this.battleRoyaleManager);
 
         PluginCommand cmd = getCommand("team");
@@ -336,7 +337,9 @@ public final class TeamsPlugin extends JavaPlugin {
         pm.registerEvents(new DimensionLockListener(this.dimensionLockManager), this);
         pm.registerEvents(new KitListener(this.kitManager, kitGui), this);
         pm.registerEvents(new AuraListener(this.auraManager, auraGui, this.teamManager), this);
-        pm.registerEvents(new ZoneListener(this.zoneManager), this);
+        ZoneListener zoneListener = new ZoneListener(this.zoneManager);
+        zoneListener.setBattleRoyaleManager(this.battleRoyaleManager);
+        pm.registerEvents(zoneListener, this);
         pm.registerEvents(new BaseListener(this, this.baseManager, this.teamManager), this);
         pm.registerEvents(new CtfListener(this.ctfManager), this);
         pm.registerEvents(new EndStormListener(this.endStormManager), this);
@@ -365,6 +368,10 @@ public final class TeamsPlugin extends JavaPlugin {
         }, 20L);
 
         getLogger().info("TeamsPlugin v" + getPluginMeta().getVersion() + " ativado com sucesso (com Placares de Parede)!");
+    }
+
+    public boolean isBattleRoyaleActive() {
+        return this.battleRoyaleManager != null && this.battleRoyaleManager.isActive();
     }
 
     @Override

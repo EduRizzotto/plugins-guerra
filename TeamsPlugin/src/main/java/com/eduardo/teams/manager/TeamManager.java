@@ -200,7 +200,7 @@ public class TeamManager {
             updatePlayerDisplay(Bukkit.getPlayer(memberId));
         }
         pendingInvites.values().removeIf(invitedTeam -> invitedTeam.equalsIgnoreCase(team.getName()));
-        saveTeams();
+        saveTeamsSoon();
     }
 
     public void addMember(Team team, UUID playerId) {
@@ -208,7 +208,7 @@ public class TeamManager {
         playerTeamMap.put(playerId, team);
         pendingInvites.remove(playerId);
         updatePlayerDisplay(Bukkit.getPlayer(playerId));
-        saveTeams();
+        saveTeamsSoon();
     }
 
     public void removeMember(Team team, UUID playerId) {
@@ -218,7 +218,7 @@ public class TeamManager {
         team.removeMember(playerId);
         playerTeamMap.remove(playerId);
         updatePlayerDisplay(Bukkit.getPlayer(playerId));
-        saveTeams();
+        saveTeamsSoon();
     }
 
     public void invitePlayer(Team team, UUID targetId) {
@@ -500,7 +500,7 @@ public class TeamManager {
             }
         }
 
-        saveTeams();
+        saveTeamsSoon();
     }
 
     /**
@@ -567,9 +567,16 @@ public class TeamManager {
         org.bukkit.scoreboard.Team sbTeam = scoreboard.getTeam(sbName);
         if (sbTeam == null) {
             sbTeam = scoreboard.registerNewTeam(sbName);
+            sbTeam.color(team.getColor());
+            sbTeam.setAllowFriendlyFire(true);
+        } else {
+            if (!team.getColor().equals(sbTeam.color())) {
+                sbTeam.color(team.getColor());
+            }
+            if (!sbTeam.allowFriendlyFire()) {
+                sbTeam.setAllowFriendlyFire(true);
+            }
         }
-        sbTeam.color(team.getColor());
-        sbTeam.setAllowFriendlyFire(true);
 
         if (currentSbTeam != null && !currentSbTeam.equals(sbTeam) && currentSbTeam.getName().startsWith("tp_")) {
             currentSbTeam.removeEntry(entry);
@@ -603,7 +610,7 @@ public class TeamManager {
         if (voicechatIntegration != null) {
             voicechatIntegration.refreshTeamGroup(team);
         }
-        saveTeams();
+        saveTeamsSoon();
     }
 
     public void loadTeams() {
@@ -693,7 +700,25 @@ public class TeamManager {
         }
     }
 
+    private boolean saveScheduled = false;
+
+    public void saveTeamsSoon() {
+        if (!plugin.isEnabled()) {
+            saveTeams();
+            return;
+        }
+        if (saveScheduled) {
+            return;
+        }
+        saveScheduled = true;
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            saveScheduled = false;
+            saveTeams();
+        }, 40L);
+    }
+
     public void saveTeams() {
+        saveScheduled = false;
         if (!plugin.getDataFolder().exists()) {
             plugin.getDataFolder().mkdirs();
         }

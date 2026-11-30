@@ -83,15 +83,11 @@ public class EventCompassManager {
     }
 
     public boolean isEventCompass(ItemStack item) {
-        if (item == null || item.getType() != Material.COMPASS || !item.hasItemMeta()) {
-            return false;
-        }
-        ItemMeta meta = item.getItemMeta();
-        return meta != null && meta.getPersistentDataContainer().has(compassEventKey, PersistentDataType.STRING);
+        return getCompassType(item) != null;
     }
 
     public CompassEventType getCompassType(ItemStack item) {
-        if (!isEventCompass(item)) {
+        if (item == null || item.getType() != Material.COMPASS || !item.hasItemMeta()) {
             return null;
         }
         ItemMeta meta = item.getItemMeta();

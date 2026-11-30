@@ -112,7 +112,7 @@ public class EventCompassListener implements Listener {
         }
     }
 
-    @EventHandler
+    @EventHandler(priority = EventPriority.LOWEST)
     public void onJoin(PlayerJoinEvent event) {
         for (EventCompassManager.CompassEventType type : EventCompassManager.CompassEventType.values()) {
             compassManager.removeCompassFromPlayer(event.getPlayer(), type);

@@ -3,6 +3,7 @@ package com.eduardo.teams.battleroyale;
 import com.eduardo.teams.TeamsPlugin;
 import com.eduardo.teams.compass.EventCompassManager;
 import com.eduardo.teams.compass.EventCompassManager.CompassEventType;
+import com.eduardo.teams.hunt.HuntManager;
 import com.eduardo.teams.manager.TeamManager;
 import com.eduardo.teams.model.Team;
 import net.kyori.adventure.bossbar.BossBar;
@@ -29,8 +30,10 @@ import org.bukkit.inventory.meta.FireworkMeta;
 import org.bukkit.scheduler.BukkitTask;
 
 import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -45,7 +48,7 @@ import java.util.UUID;
  * Gerencia o evento Battle Royale / Grande Final da Guerra (/battleroyale):
  * - Cria uma zona segura com barreira fisica (WorldBorder) comecando em -2000 ate +2000 (raio 2000, diametro 4000).
  * - Apos 5 minutos, diminui suavemente para 1000 (-1000..1000) -> 500 (-500..500) -> 100 (-100..100) -> 20 (-20..20).
- * - Possui comandos de teste para diminuir a borda manualmente a qualquer momento.
+ * - Carregamento de chunks 100% assincrono + fila escalonada de teleportAsync para suportar 50+ jogadores sem lag/crash.
  * - Jogadores mortos sao eliminados (viram Espectador ate o fim do evento) e o ultimo time vivo ganha +500 pontos!
  */
 public class BattleRoyaleManager {
@@ -72,6 +75,10 @@ public class BattleRoyaleManager {
 
     public static final int DEFAULT_TEST_SHRINK_SECONDS = 15;
 
+    // Limites de seguranca para nao sobrecarregar Moonrise/Terralith com 50+ jogadores
+    private static final int MAX_CONCURRENT_ASYNC_CHUNKS = 2;
+    private static final int TELEPORTS_PER_BATCH = 3;
+
     public enum PhaseState {
         HOLDING,
         SHRINKING,
@@ -79,14 +86,22 @@ public class BattleRoyaleManager {
         MANUAL_CUSTOM
     }
 
+    private record PendingChunkGroup(World world, int chunkX, int chunkZ, List<UUID> playerIds) {}
+    private record ScheduledTeleport(UUID playerId, Location target, Component message) {}
+    private record AliveTeamsSnapshot(int onlineAlivePlayers, int aliveTeamsCount, Team singleAliveTeam) {}
+
     private final TeamsPlugin plugin;
     private final TeamManager teamManager;
     private EventCompassManager compassManager;
+    private HuntManager huntManager;
 
     private boolean active = false;
     private World arenaWorld;
     private double centerX = 0.0;
     private double centerZ = 0.0;
+    private Location cachedCenterSafeLoc;
+    private Location cachedCompassTarget;
+    private String cachedCompassLabel = "";
 
     // Backup da WorldBorder original do mundo para restaurar 100% ao encerrar
     private Location savedBorderCenter;
@@ -100,14 +115,27 @@ public class BattleRoyaleManager {
     private PhaseState phaseState = PhaseState.HOLDING;
     private int phaseTimerSeconds = 0;
     private int targetRadiusOnShrink = 2000;
+    private int compassSyncCounter = 0;
 
     // Participantes vivos e controle de espectadores
     private final Set<UUID> alivePlayers = new LinkedHashSet<>();
+    private final Set<UUID> eliminatedPlayers = new HashSet<>();
     private final Set<String> initialTeamKeys = new LinkedHashSet<>();
     private final Set<String> announcedEliminatedTeams = new HashSet<>();
     private final Set<UUID> putIntoSpectator = new HashSet<>();
     private final Map<UUID, Location> pendingSpectatorRespawn = new HashMap<>();
     private boolean competitiveAutoWin = false;
+
+    // Filas assincronas anti-lag para puxar 50+ jogadores sem travar a main thread
+    private final Set<UUID> pendingArenaTeleports = new HashSet<>();
+    private final Deque<PendingChunkGroup> pendingChunkGroups = new ArrayDeque<>();
+    private final Deque<ScheduledTeleport> readyTeleportQueue = new ArrayDeque<>();
+    private int activeAsyncChunkLoads = 0;
+    private BukkitTask teleportQueueTask;
+
+    // Objetos reutilizaveis no loop de 1s para evitar alocacoes com 50+ jogadores
+    private final Location scratchLoc = new Location(null, 0, 0, 0);
+    private final Set<String> scratchTeamKeys = new HashSet<>();
 
     private BossBar bossBar;
     private BukkitTask tickTask;
@@ -119,6 +147,10 @@ public class BattleRoyaleManager {
 
     public void setCompassManager(EventCompassManager compassManager) {
         this.compassManager = compassManager;
+    }
+
+    public void setHuntManager(HuntManager huntManager) {
+        this.huntManager = huntManager;
     }
 
     public boolean isActive() {
@@ -206,14 +238,23 @@ public class BattleRoyaleManager {
             return false;
         }
 
+        // Encerra Cacada ativa/contagem se estiver rodando para nao conflitar com a Grande Final
+        if (this.huntManager != null && this.huntManager.getState() != HuntManager.HuntState.IDLE) {
+            this.huntManager.stopHunt(false);
+        }
+
         this.arenaWorld = targetWorld;
         this.centerX = Math.floor(cX);
         this.centerZ = Math.floor(cZ);
+        this.cachedCenterSafeLoc = null;
+        this.cachedCompassTarget = new Location(targetWorld, this.centerX, targetWorld.getSpawnLocation().getY(), this.centerZ);
+        this.cachedCompassLabel = "Centro X:" + (int) this.centerX + " Z:" + (int) this.centerZ;
+        this.compassSyncCounter = 0;
 
         // Salva o estado original da WorldBorder para restaurar depois
         WorldBorder border = targetWorld.getWorldBorder();
         this.savedBorderCenter = border.getCenter().clone();
-        this.savedBorderSize = border.getSize();
+        this.savedBorderSize = Math.max(1.0, Math.min(border.getMaxSize(), border.getSize()));
         this.savedDamageAmount = border.getDamageAmount();
         this.savedDamageBuffer = border.getDamageBuffer();
         this.savedWarningDistance = border.getWarningDistance();
@@ -235,29 +276,42 @@ public class BattleRoyaleManager {
         this.targetRadiusOnShrink = initialRadius;
 
         this.alivePlayers.clear();
+        this.eliminatedPlayers.clear();
         this.initialTeamKeys.clear();
         this.announcedEliminatedTeams.clear();
         this.putIntoSpectator.clear();
         this.pendingSpectatorRespawn.clear();
+        clearAsyncTeleportQueues();
 
-        // Registra os participantes vivos e puxa para dentro da borda quem estiver no Nether/End ou fora de ±2000
+        // Pre-carrega assincronamente o chunk central (centerX, centerZ) sem travar a main thread
+        resolveCenterSafeLocationAsync(targetWorld, (int) this.centerX, (int) this.centerZ);
+
+        // Registra os participantes vivos e agenda puxada assincrona apenas para quem estiver fora de ±2000 ou no Nether/End
+        List<Player> outsidePlayers = new ArrayList<>();
         for (Player p : Bukkit.getOnlinePlayers()) {
             if (p.getGameMode() == GameMode.SPECTATOR) {
                 continue;
             }
-            ensurePlayerInsideInitialArena(p, initialRadius);
             this.alivePlayers.add(p.getUniqueId());
             Team t = teamManager.getPlayerTeam(p.getUniqueId());
             if (t != null) {
                 this.initialTeamKeys.add(t.getName().toLowerCase(Locale.ROOT));
+            }
+            if (isOutsideInitialArena(p, initialRadius)) {
+                outsidePlayers.add(p);
             }
         }
 
         this.competitiveAutoWin = (this.initialTeamKeys.size() >= 2);
         this.active = true;
 
+        if (!outsidePlayers.isEmpty()) {
+            enqueueInitialArenaPullAsync(outsidePlayers, initialRadius);
+        }
+
+        AliveTeamsSnapshot snapshot = computeAliveTeamsSnapshot();
         this.bossBar = BossBar.bossBar(
-                buildBossBarTitle(),
+                buildBossBarTitle(snapshot.aliveTeamsCount()),
                 1.0f,
                 BossBar.Color.BLUE,
                 BossBar.Overlay.NOTCHED_10
@@ -282,39 +336,236 @@ public class BattleRoyaleManager {
         return true;
     }
 
-    private void ensurePlayerInsideInitialArena(Player player, int initialRadius) {
+    private boolean isOutsideInitialArena(Player player, int initialRadius) {
         if (arenaWorld == null || player == null) {
-            return;
+            return false;
         }
-        Location loc = player.getLocation();
-        double safeMargin = initialRadius - 60.0;
-        boolean wrongWorld = (loc.getWorld() == null || !loc.getWorld().equals(arenaWorld));
+        Location loc = player.getLocation(scratchLoc);
+        if (loc.getWorld() == null || !loc.getWorld().equals(arenaWorld)) {
+            return true;
+        }
         double dx = loc.getX() - centerX;
         double dz = loc.getZ() - centerZ;
-        boolean outside = Math.abs(dx) > initialRadius - 5.0 || Math.abs(dz) > initialRadius - 5.0;
+        // Só puxa quem realmente estiver fora da barreira de ±2000 (quem estiver em 1999 ja esta dentro!)
+        return Math.abs(dx) > initialRadius - 0.2 || Math.abs(dz) > initialRadius - 0.2;
+    }
 
-        if (!wrongWorld && !outside) {
+    /**
+     * Agrupa jogadores de fora da arena em no maximo 9 chunks-alvo (centro + 8 setores cardeais/diagonais)
+     * e carrega os chunks de forma 100% assincrona (max 2 por vez), evitando travamentos e OOM no Terralith com 50+ players.
+     */
+    private void enqueueInitialArenaPullAsync(List<Player> outsidePlayers, int initialRadius) {
+        if (arenaWorld == null || outsidePlayers.isEmpty()) {
             return;
         }
 
-        double targetX = wrongWorld ? centerX : (centerX + Math.max(-safeMargin, Math.min(safeMargin, dx)));
-        double targetZ = wrongWorld ? centerZ : (centerZ + Math.max(-safeMargin, Math.min(safeMargin, dz)));
-        Location safeLoc = findSafeSurface(arenaWorld, (int) Math.round(targetX), (int) Math.round(targetZ));
-        player.teleport(safeLoc);
-        player.sendMessage(Component.text("⚔ Você estava fora da arena inicial do Battle Royale e foi trazido para dentro da Zona Segura!", NamedTextColor.YELLOW));
+        double sectorDist = Math.max(32.0, initialRadius - 120.0);
+        Map<Long, List<UUID>> groupedByChunk = new LinkedHashMap<>();
+        int centerChunkX = ((int) Math.round(centerX)) >> 4;
+        int centerChunkZ = ((int) Math.round(centerZ)) >> 4;
+
+        for (Player p : outsidePlayers) {
+            UUID pid = p.getUniqueId();
+            pendingArenaTeleports.add(pid);
+
+            Location loc = p.getLocation(scratchLoc);
+            boolean wrongWorld = (loc.getWorld() == null || !loc.getWorld().equals(arenaWorld));
+
+            int destChunkX;
+            int destChunkZ;
+            if (wrongWorld) {
+                destChunkX = centerChunkX;
+                destChunkZ = centerChunkZ;
+            } else {
+                double dx = loc.getX() - centerX;
+                double dz = loc.getZ() - centerZ;
+                double clampedX = centerX + Math.max(-sectorDist, Math.min(sectorDist, dx));
+                double clampedZ = centerZ + Math.max(-sectorDist, Math.min(sectorDist, dz));
+                int candidateCx = ((int) Math.round(clampedX)) >> 4;
+                int candidateCz = ((int) Math.round(clampedZ)) >> 4;
+
+                if (arenaWorld.isChunkLoaded(candidateCx, candidateCz)) {
+                    // Chunk ja esta na memoria RAM -> custo zero de geracao!
+                    destChunkX = candidateCx;
+                    destChunkZ = candidateCz;
+                } else {
+                    // Agrupa em um dos 8 setores ao redor da arena para nao gerar dezenas de chunks novos no Terralith
+                    double angle = Math.atan2(dz, dx);
+                    int sector = (int) Math.round(angle / (Math.PI / 4.0));
+                    double snappedAngle = sector * (Math.PI / 4.0);
+                    int sx = (int) Math.round(centerX + Math.cos(snappedAngle) * (sectorDist * 0.85));
+                    int sz = (int) Math.round(centerZ + Math.sin(snappedAngle) * (sectorDist * 0.85));
+                    destChunkX = sx >> 4;
+                    destChunkZ = sz >> 4;
+                }
+            }
+
+            long key = (((long) destChunkX) << 32) ^ (destChunkZ & 0xffffffffL);
+            groupedByChunk.computeIfAbsent(key, k -> new ArrayList<>()).add(pid);
+        }
+
+        for (Map.Entry<Long, List<UUID>> entry : groupedByChunk.entrySet()) {
+            long key = entry.getKey();
+            int cx = (int) (key >> 32);
+            int cz = (int) key;
+            pendingChunkGroups.addLast(new PendingChunkGroup(arenaWorld, cx, cz, entry.getValue()));
+        }
+
+        ensureTeleportWorkerRunning();
     }
 
-    private Location findSafeSurface(World world, int x, int z) {
-        if (!world.isChunkLoaded(x >> 4, z >> 4)) {
-            world.getChunkAt(x >> 4, z >> 4).load();
+    private void resolveCenterSafeLocationAsync(World world, int cxBlock, int czBlock) {
+        int chunkX = cxBlock >> 4;
+        int chunkZ = czBlock >> 4;
+        if (world.isChunkLoaded(chunkX, chunkZ)) {
+            this.cachedCenterSafeLoc = computeSafeSurfaceInLoadedChunk(world, cxBlock, czBlock);
+            return;
         }
+        world.getChunkAtAsync(chunkX, chunkZ, true).whenComplete((chunk, ex) -> {
+            if (ex != null || chunk == null || !plugin.isEnabled()) {
+                return;
+            }
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (this.arenaWorld == world && world.isChunkLoaded(chunkX, chunkZ)) {
+                    this.cachedCenterSafeLoc = computeSafeSurfaceInLoadedChunk(world, cxBlock, czBlock);
+                }
+            });
+        });
+    }
+
+    private void ensureTeleportWorkerRunning() {
+        if (teleportQueueTask != null) {
+            return;
+        }
+        this.teleportQueueTask = Bukkit.getScheduler().runTaskTimer(plugin, this::processAsyncTeleportQueues, 1L, 2L);
+    }
+
+    private void processAsyncTeleportQueues() {
+        if (!plugin.isEnabled()) {
+            clearAsyncTeleportQueues();
+            return;
+        }
+
+        // 1. Dispara ate MAX_CONCURRENT_ASYNC_CHUNKS carregamentos assincronos simultaneos
+        while (activeAsyncChunkLoads < MAX_CONCURRENT_ASYNC_CHUNKS && !pendingChunkGroups.isEmpty()) {
+            PendingChunkGroup group = pendingChunkGroups.pollFirst();
+            if (group == null || group.world() == null) {
+                continue;
+            }
+            if (group.world().isChunkLoaded(group.chunkX(), group.chunkZ())) {
+                enqueueResolvedGroupTeleports(group);
+                continue;
+            }
+
+            activeAsyncChunkLoads++;
+            group.world().getChunkAtAsync(group.chunkX(), group.chunkZ(), true).whenComplete((chunk, ex) -> {
+                if (!plugin.isEnabled()) {
+                    return;
+                }
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    activeAsyncChunkLoads = Math.max(0, activeAsyncChunkLoads - 1);
+                    if (ex == null && chunk != null && group.world().isChunkLoaded(group.chunkX(), group.chunkZ())) {
+                        enqueueResolvedGroupTeleports(group);
+                    } else {
+                        Location fallback = getFallbackArenaSpawn(group.world());
+                        Component msg = Component.text("⚔ Você estava fora da arena inicial do Battle Royale e foi trazido para dentro da Zona Segura!", NamedTextColor.YELLOW);
+                        for (UUID uid : group.playerIds()) {
+                            readyTeleportQueue.addLast(new ScheduledTeleport(uid, fallback, msg));
+                        }
+                    }
+                    ensureTeleportWorkerRunning();
+                });
+            });
+        }
+
+        // 2. Executa no maximo TELEPORTS_PER_BATCH teleportes assincronos a cada 2 ticks
+        int processed = 0;
+        while (processed < TELEPORTS_PER_BATCH && !readyTeleportQueue.isEmpty()) {
+            ScheduledTeleport tp = readyTeleportQueue.pollFirst();
+            if (tp == null) {
+                continue;
+            }
+            Player p = Bukkit.getPlayer(tp.playerId());
+            if (p == null || !p.isOnline() || !active) {
+                pendingArenaTeleports.remove(tp.playerId());
+                continue;
+            }
+            processed++;
+            p.teleportAsync(tp.target()).whenComplete((ok, ex) -> {
+                if (!plugin.isEnabled()) {
+                    return;
+                }
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    pendingArenaTeleports.remove(tp.playerId());
+                    if (Boolean.TRUE.equals(ok) && p.isOnline() && tp.message() != null) {
+                        p.sendMessage(tp.message());
+                    }
+                });
+            });
+        }
+
+        // 3. Encerra a task auxiliar assim que todas as filas esvaziarem
+        if (pendingChunkGroups.isEmpty() && readyTeleportQueue.isEmpty() && activeAsyncChunkLoads == 0) {
+            if (teleportQueueTask != null) {
+                teleportQueueTask.cancel();
+                teleportQueueTask = null;
+            }
+        }
+    }
+
+    private void enqueueResolvedGroupTeleports(PendingChunkGroup group) {
+        int baseX = (group.chunkX() << 4);
+        int baseZ = (group.chunkZ() << 4);
+        Component msg = Component.text("⚔ Você estava fora da arena inicial do Battle Royale e foi trazido para dentro da Zona Segura!", NamedTextColor.YELLOW);
+
+        List<UUID> ids = group.playerIds();
+        for (int i = 0; i < ids.size(); i++) {
+            // Espalha jogadores em pontos distintos dentro do mesmo chunk 16x16 (2..13) sem gerar novos chunks
+            int localX = 4 + ((i * 3) % 9);
+            int localZ = 4 + (((i / 3) * 3) % 9);
+            Location safeLoc = computeSafeSurfaceInLoadedChunk(group.world(), baseX + localX, baseZ + localZ);
+            readyTeleportQueue.addLast(new ScheduledTeleport(ids.get(i), safeLoc, msg));
+        }
+    }
+
+    /**
+     * Deve ser chamado APENAS quando o chunk (x >> 4, z >> 4) ja estiver carregado em memoria!
+     */
+    private Location computeSafeSurfaceInLoadedChunk(World world, int x, int z) {
         Block highest = world.getHighestBlockAt(x, z);
-        if (highest.getType() == Material.LAVA || highest.getType() == Material.WATER) {
-            Location platform = highest.getLocation().add(0, 1, 0);
+        Material mat = highest.getType();
+        if (mat == Material.LAVA || mat == Material.WATER || mat == Material.POWDER_SNOW) {
             highest.setType(Material.COBBLESTONE, false);
-            return platform.add(0.5, 0.1, 0.5);
+            return new Location(world, x + 0.5, highest.getY() + 1.1, z + 0.5);
         }
-        return highest.getLocation().add(0.5, 1.1, 0.5);
+        return new Location(world, x + 0.5, highest.getY() + 1.1, z + 0.5);
+    }
+
+    private Location getFallbackArenaSpawn(World world) {
+        if (cachedCenterSafeLoc != null && world.equals(cachedCenterSafeLoc.getWorld())) {
+            return cachedCenterSafeLoc.clone();
+        }
+        Location spawn = world.getSpawnLocation();
+        if (world.getWorldBorder().isInside(spawn)) {
+            return spawn.clone().add(0.5, 0.2, 0.5);
+        }
+        int cx = (int) Math.round(centerX);
+        int cz = (int) Math.round(centerZ);
+        if (world.isChunkLoaded(cx >> 4, cz >> 4)) {
+            return computeSafeSurfaceInLoadedChunk(world, cx, cz);
+        }
+        return new Location(world, centerX + 0.5, Math.max(80.0, spawn.getY()), centerZ + 0.5);
+    }
+
+    private void clearAsyncTeleportQueues() {
+        if (teleportQueueTask != null) {
+            teleportQueueTask.cancel();
+            teleportQueueTask = null;
+        }
+        pendingArenaTeleports.clear();
+        pendingChunkGroups.clear();
+        readyTeleportQueue.clear();
+        activeAsyncChunkLoads = 0;
     }
 
     /**
@@ -330,7 +581,6 @@ public class BattleRoyaleManager {
         }
 
         int currentActualRadius = getCurrentRadiusBlocks();
-        // Descobre o proximo estagio menor que o raio atual
         int nextStageIdx = -1;
         for (int i = 0; i < STAGE_RADII.length; i++) {
             if (STAGE_RADII[i] < currentActualRadius - 2) {
@@ -349,7 +599,6 @@ public class BattleRoyaleManager {
         int nextRadius = STAGE_RADII[nextStageIdx];
         int shrinkSec = Math.max(0, durationSeconds);
 
-        // o stageIndex representa o estagio de origem antes de concluir o shrink
         this.stageIndex = Math.max(0, nextStageIdx - 1);
         startBorderShrinkToStage(nextStageIdx, shrinkSec, true);
 
@@ -391,7 +640,7 @@ public class BattleRoyaleManager {
                 this.phaseState = PhaseState.HOLDING;
                 this.phaseTimerSeconds = STAGE_HOLD_SECONDS[targetIdx];
             }
-            updateBossBar();
+            updateBossBar(computeAliveTeamsSnapshot().aliveTeamsCount());
             Bukkit.broadcast(Component.text("⚡ [BATTLE ROYALE] ", NamedTextColor.RED, TextDecoration.BOLD)
                     .append(Component.text("A Zona Segura foi ajustada para ", NamedTextColor.YELLOW).decoration(TextDecoration.BOLD, false))
                     .append(Component.text("-" + radius + " até +" + radius, NamedTextColor.GOLD, TextDecoration.BOLD))
@@ -427,14 +676,14 @@ public class BattleRoyaleManager {
             this.phaseState = PhaseState.MANUAL_CUSTOM;
             this.phaseTimerSeconds = safeSec;
         }
-        updateBossBar();
+        updateBossBar(computeAliveTeamsSnapshot().aliveTeamsCount());
 
         Bukkit.broadcast(Component.text("⚠ [BATTLE ROYALE] ", NamedTextColor.RED, TextDecoration.BOLD)
                 .append(Component.text("A barreira está se movendo para ", NamedTextColor.YELLOW).decoration(TextDecoration.BOLD, false))
                 .append(Component.text("-" + safeRadius + " até +" + safeRadius, NamedTextColor.GOLD, TextDecoration.BOLD))
                 .append(Component.text(safeSec > 0 ? " em " + safeSec + "s!" : " imediatamente!", NamedTextColor.YELLOW).decoration(TextDecoration.BOLD, false)));
         for (Player p : Bukkit.getOnlinePlayers()) {
-            p.playSound(p.getLocation(), Sound.BLOCK_BEACON_DEACTIVATE, SoundCategory.RECORDS, 1.0f, 0.85f);
+            p.playSound(p.getLocation(scratchLoc), Sound.BLOCK_BEACON_DEACTIVATE, SoundCategory.RECORDS, 1.0f, 0.85f);
         }
         return true;
     }
@@ -474,9 +723,9 @@ public class BattleRoyaleManager {
 
         for (Player p : Bukkit.getOnlinePlayers()) {
             p.showTitle(alertTitle);
-            p.playSound(p.getLocation(), Sound.EVENT_RAID_HORN, SoundCategory.RECORDS, 1.0f, 0.9f);
+            p.playSound(p.getLocation(scratchLoc), Sound.EVENT_RAID_HORN, SoundCategory.RECORDS, 1.0f, 0.9f);
         }
-        updateBossBar();
+        updateBossBar(computeAliveTeamsSnapshot().aliveTeamsCount());
     }
 
     private void onShrinkCompleted(int arrivedStageIdx) {
@@ -493,7 +742,7 @@ public class BattleRoyaleManager {
                     .append(Component.text("Lutem até restar apenas 1 equipe viva (+500 pts)!", NamedTextColor.YELLOW).decoration(TextDecoration.BOLD, false)));
             Bukkit.broadcast(Component.empty());
             for (Player p : Bukkit.getOnlinePlayers()) {
-                p.playSound(p.getLocation(), Sound.ENTITY_WITHER_SPAWN, SoundCategory.RECORDS, 0.8f, 1.1f);
+                p.playSound(p.getLocation(scratchLoc), Sound.ENTITY_WITHER_SPAWN, SoundCategory.RECORDS, 0.8f, 1.1f);
             }
         } else {
             this.phaseState = PhaseState.HOLDING;
@@ -509,7 +758,7 @@ public class BattleRoyaleManager {
                     .append(Component.text("-" + currentRadius + " até +" + currentRadius, NamedTextColor.GREEN, TextDecoration.BOLD))
                     .append(Component.text("! Próximo fechamento (para ±" + nextRadius + ") em " + holdLabel + ".", NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false)));
         }
-        updateBossBar();
+        updateBossBar(computeAliveTeamsSnapshot().aliveTeamsCount());
     }
 
     private void tick() {
@@ -527,7 +776,7 @@ public class BattleRoyaleManager {
                         .append(Component.text("±" + nextRadius, NamedTextColor.RED, TextDecoration.BOLD))
                         .append(Component.text(" em " + phaseTimerSeconds + "s!", NamedTextColor.YELLOW).decoration(TextDecoration.BOLD, false)));
                 for (Player p : Bukkit.getOnlinePlayers()) {
-                    p.playSound(p.getLocation(), Sound.BLOCK_NOTE_BLOCK_HAT, SoundCategory.RECORDS, 0.8f, 1.2f);
+                    p.playSound(p.getLocation(scratchLoc), Sound.BLOCK_NOTE_BLOCK_HAT, SoundCategory.RECORDS, 0.8f, 1.2f);
                 }
             }
             if (phaseTimerSeconds <= 0) {
@@ -550,16 +799,27 @@ public class BattleRoyaleManager {
             }
         }
 
-        // 2. Aplica dano de tempestade controlado para jogadores fora da WorldBorder
+        // 2. Aplica dano de tempestade controlado para jogadores fora da WorldBorder (sem alocar objetos)
         applyOutsideBorderDamage();
 
-        // 3. Atualiza BossBar e Bussolas apontando para o centro seguro
-        updateBossBar();
-        updateCompasses();
+        // 3. Calcula snapshot de times vivos uma unica vez neste segundo
+        AliveTeamsSnapshot snapshot = computeAliveTeamsSnapshot();
+        updateBossBar(snapshot.aliveTeamsCount());
 
-        // 4. Checa se restou apenas 1 time vivo (quando competitivo)
+        // 4. Sincroniza bussolas apenas a cada 5s (alvo central e fixo, sem reconstruir ItemMeta todo segundo p/ 50 players)
+        compassSyncCounter++;
+        if (compassSyncCounter >= 5) {
+            compassSyncCounter = 0;
+            updateCompasses();
+        }
+
+        // 5. Checa se restou apenas 1 time vivo (quando competitivo)
         if (competitiveAutoWin) {
-            checkAndHandleVictoryIfFinished();
+            if (snapshot.aliveTeamsCount() == 1 && snapshot.singleAliveTeam() != null) {
+                declareWinnerAndStop(snapshot.singleAliveTeam());
+            } else if (snapshot.aliveTeamsCount() == 0 && alivePlayers.isEmpty()) {
+                declareWinnerAndStop(null);
+            }
         }
     }
 
@@ -579,12 +839,19 @@ public class BattleRoyaleManager {
             default -> 5.0;
         };
 
+        Component outsideBar = Component.text("☠ VOCÊ ESTÁ FORA DA ZONA SEGURA! Volte imediatamente para dentro da barreira!", NamedTextColor.RED, TextDecoration.BOLD);
+
         for (Player p : Bukkit.getOnlinePlayers()) {
             if (p.isDead() || p.getGameMode() == GameMode.CREATIVE || p.getGameMode() == GameMode.SPECTATOR) {
                 continue;
             }
-            Location loc = p.getLocation();
-            boolean wrongWorld = (loc.getWorld() == null || !loc.getWorld().equals(arenaWorld));
+            // Ignora quem ainda esta na fila assincrona sendo puxado para dentro da arena
+            if (pendingArenaTeleports.contains(p.getUniqueId())) {
+                continue;
+            }
+            Location loc = p.getLocation(scratchLoc);
+            World pWorld = loc.getWorld();
+            boolean wrongWorld = (pWorld == null || !pWorld.equals(arenaWorld));
             boolean outside = wrongWorld
                     || Math.abs(loc.getX() - centerX) > halfSize + 0.35
                     || Math.abs(loc.getZ() - centerZ) > halfSize + 0.35;
@@ -592,8 +859,10 @@ public class BattleRoyaleManager {
             if (outside) {
                 p.damage(damage);
                 p.playSound(loc, Sound.ENTITY_PLAYER_HURT_ON_FIRE, 0.8f, 0.9f);
-                p.getWorld().spawnParticle(Particle.SMOKE, loc.clone().add(0, 1.0, 0), 10, 0.3, 0.5, 0.3, 0.02);
-                p.sendActionBar(Component.text("☠ VOCÊ ESTÁ FORA DA ZONA SEGURA! Volte imediatamente para dentro da barreira!", NamedTextColor.RED, TextDecoration.BOLD));
+                if (pWorld != null) {
+                    pWorld.spawnParticle(Particle.SMOKE, loc.getX(), loc.getY() + 1.0, loc.getZ(), 4, 0.3, 0.5, 0.3, 0.02);
+                }
+                p.sendActionBar(outsideBar);
             }
         }
     }
@@ -606,9 +875,11 @@ public class BattleRoyaleManager {
             return;
         }
         UUID victimId = victim.getUniqueId();
+        pendingArenaTeleports.remove(victimId);
         if (!alivePlayers.remove(victimId)) {
             return;
         }
+        eliminatedPlayers.add(victimId);
 
         Team victimTeam = teamManager.getPlayerTeam(victimId);
         Location deathLoc = victim.getLocation();
@@ -624,8 +895,9 @@ public class BattleRoyaleManager {
             compassManager.removeCompassFromPlayer(victim, CompassEventType.BATTLE_ROYALE);
         }
 
+        AliveTeamsSnapshot snapshot = computeAliveTeamsSnapshot();
         int remainingPlayers = alivePlayers.size();
-        int remainingTeams = getAliveTeamsMap().size();
+        int remainingTeams = snapshot.aliveTeamsCount();
 
         Component victimComp = formatPlayerWithTeam(victim.getName(), victimTeam);
         if (disconnected) {
@@ -650,22 +922,57 @@ public class BattleRoyaleManager {
         // Se o time inteiro da vitima foi zerado, anuncia a eliminacao da equipe!
         if (victimTeam != null) {
             String teamKey = victimTeam.getName().toLowerCase(Locale.ROOT);
-            if (!getAliveTeamsMap().containsKey(teamKey) && announcedEliminatedTeams.add(teamKey)) {
+            if (!hasAnyAliveOnlineMember(victimTeam) && announcedEliminatedTeams.add(teamKey)) {
                 Bukkit.broadcast(Component.text("☠ [EQUIPE ELIMINADA] ", NamedTextColor.DARK_RED, TextDecoration.BOLD)
                         .append(Component.text("Todos os membros do time ", NamedTextColor.RED).decoration(TextDecoration.BOLD, false))
                         .append(victimTeam.getFormattedTag())
                         .append(Component.text(" " + victimTeam.getName(), victimTeam.getColor(), TextDecoration.BOLD))
                         .append(Component.text(" caíram na Grande Final!", NamedTextColor.RED).decoration(TextDecoration.BOLD, false)));
                 for (Player p : Bukkit.getOnlinePlayers()) {
-                    p.playSound(p.getLocation(), Sound.ENTITY_LIGHTNING_BOLT_THUNDER, SoundCategory.RECORDS, 0.8f, 1.15f);
+                    p.playSound(p.getLocation(scratchLoc), Sound.ENTITY_LIGHTNING_BOLT_THUNDER, SoundCategory.RECORDS, 0.8f, 1.15f);
                 }
             }
         }
 
-        updateBossBar();
+        updateBossBar(remainingTeams);
         if (competitiveAutoWin) {
-            checkAndHandleVictoryIfFinished();
+            if (remainingTeams == 1 && snapshot.singleAliveTeam() != null) {
+                declareWinnerAndStop(snapshot.singleAliveTeam());
+            } else if (remainingTeams == 0 && alivePlayers.isEmpty()) {
+                declareWinnerAndStop(null);
+            }
         }
+    }
+
+    private boolean hasAnyAliveOnlineMember(Team team) {
+        for (UUID memberId : team.getMembers()) {
+            if (alivePlayers.contains(memberId)) {
+                Player p = Bukkit.getPlayer(memberId);
+                if (p != null && p.isOnline()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private AliveTeamsSnapshot computeAliveTeamsSnapshot() {
+        scratchTeamKeys.clear();
+        int onlineAlive = 0;
+        Team lastTeam = null;
+        for (UUID uid : alivePlayers) {
+            Player p = Bukkit.getPlayer(uid);
+            if (p == null || !p.isOnline()) {
+                continue;
+            }
+            onlineAlive++;
+            Team t = teamManager.getPlayerTeam(uid);
+            if (t != null && scratchTeamKeys.add(t.getName().toLowerCase(Locale.ROOT))) {
+                lastTeam = t;
+            }
+        }
+        int teamCount = scratchTeamKeys.size();
+        return new AliveTeamsSnapshot(onlineAlive, teamCount, teamCount == 1 ? lastTeam : null);
     }
 
     public Map<String, Team> getAliveTeamsMap() {
@@ -681,19 +988,6 @@ public class BattleRoyaleManager {
             }
         }
         return aliveTeams;
-    }
-
-    private void checkAndHandleVictoryIfFinished() {
-        if (!active) {
-            return;
-        }
-        Map<String, Team> aliveTeams = getAliveTeamsMap();
-        if (aliveTeams.size() == 1) {
-            Team winner = aliveTeams.values().iterator().next();
-            declareWinnerAndStop(winner);
-        } else if (aliveTeams.isEmpty() && alivePlayers.isEmpty()) {
-            declareWinnerAndStop(null);
-        }
     }
 
     /**
@@ -766,7 +1060,7 @@ public class BattleRoyaleManager {
             Bukkit.broadcast(banner);
             for (Player p : Bukkit.getOnlinePlayers()) {
                 p.showTitle(winTitle);
-                p.playSound(p.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, SoundCategory.RECORDS, 1.0f, 1.0f);
+                p.playSound(p.getLocation(scratchLoc), Sound.UI_TOAST_CHALLENGE_COMPLETE, SoundCategory.RECORDS, 1.0f, 1.0f);
             }
 
             // Fogos de artificio nos campeoes vivos
@@ -782,28 +1076,31 @@ public class BattleRoyaleManager {
                             .decoration(TextDecoration.BOLD, false)));
         }
 
-        cleanupAndRestoreWorld(false);
+        cleanupAndRestoreWorld(false, false);
     }
 
     public void stopCancelled() {
         if (!active) {
             return;
         }
-        cleanupAndRestoreWorld(true);
+        cleanupAndRestoreWorld(true, false);
     }
 
     public void shutdown() {
         if (active) {
-            cleanupAndRestoreWorld(false);
+            cleanupAndRestoreWorld(false, true);
+        } else {
+            clearAsyncTeleportQueues();
         }
     }
 
-    private void cleanupAndRestoreWorld(boolean announceCancelled) {
+    private void cleanupAndRestoreWorld(boolean announceCancelled, boolean serverShuttingDown) {
         this.active = false;
         if (this.tickTask != null) {
             this.tickTask.cancel();
             this.tickTask = null;
         }
+        clearAsyncTeleportQueues();
 
         if (this.bossBar != null) {
             for (Player p : Bukkit.getOnlinePlayers()) {
@@ -817,14 +1114,15 @@ public class BattleRoyaleManager {
         }
 
         // Restaura a WorldBorder original do mundo
-        if (this.arenaWorld != null) {
-            WorldBorder border = this.arenaWorld.getWorldBorder();
+        World restoredWorld = this.arenaWorld;
+        if (restoredWorld != null) {
+            WorldBorder border = restoredWorld.getWorldBorder();
             if (this.savedBorderCenter != null) {
                 border.setCenter(this.savedBorderCenter);
             } else {
                 border.setCenter(0.0, 0.0);
             }
-            border.setSize(this.savedBorderSize);
+            border.setSize(Math.max(1.0, Math.min(border.getMaxSize(), this.savedBorderSize)));
             border.setDamageAmount(this.savedDamageAmount);
             border.setDamageBuffer(this.savedDamageBuffer);
             border.setWarningDistance(this.savedWarningDistance);
@@ -832,25 +1130,59 @@ public class BattleRoyaleManager {
         }
 
         // Restaura ao modo SURVIVAL todos os jogadores que foram colocados em SPECTATOR pelo evento
-        Location safeSpawn = (this.arenaWorld != null)
-                ? findSafeSurface(this.arenaWorld, (int) Math.round(centerX), (int) Math.round(centerZ))
-                : null;
-        for (UUID specId : putIntoSpectator) {
-            Player p = Bukkit.getPlayer(specId);
-            if (p != null && p.isOnline() && p.getGameMode() == GameMode.SPECTATOR) {
-                if (safeSpawn != null) {
-                    p.teleport(safeSpawn);
-                }
-                p.setGameMode(GameMode.SURVIVAL);
-                p.sendMessage(Component.text("⚔ O Battle Royale terminou! Seu modo de jogo voltou para Sobrevivência.", NamedTextColor.GREEN));
-            }
-        }
+        Location safeSpawn = (restoredWorld != null) ? getFallbackArenaSpawn(restoredWorld) : null;
+        List<UUID> spectatorsToRestore = new ArrayList<>(putIntoSpectator);
 
         this.alivePlayers.clear();
+        this.eliminatedPlayers.clear();
         this.initialTeamKeys.clear();
         this.announcedEliminatedTeams.clear();
         this.putIntoSpectator.clear();
         this.pendingSpectatorRespawn.clear();
+
+        if (serverShuttingDown || !plugin.isEnabled()) {
+            for (UUID specId : spectatorsToRestore) {
+                Player p = Bukkit.getPlayer(specId);
+                if (p != null && p.isOnline() && p.getGameMode() == GameMode.SPECTATOR) {
+                    if (safeSpawn != null) {
+                        p.teleport(safeSpawn);
+                    }
+                    p.setGameMode(GameMode.SURVIVAL);
+                }
+            }
+        } else if (!spectatorsToRestore.isEmpty()) {
+            // Escalona a restauracao de 5 em 5 jogadores por tick com teleportAsync para nao dar spike no fim!
+            Deque<UUID> restoreQueue = new ArrayDeque<>(spectatorsToRestore);
+            Component msg = Component.text("⚔ O Battle Royale terminou! Seu modo de jogo voltou para Sobrevivência.", NamedTextColor.GREEN);
+            Bukkit.getScheduler().runTaskTimer(plugin, task -> {
+                int count = 0;
+                while (count < 5 && !restoreQueue.isEmpty()) {
+                    UUID specId = restoreQueue.pollFirst();
+                    Player p = Bukkit.getPlayer(specId);
+                    if (p != null && p.isOnline() && p.getGameMode() == GameMode.SPECTATOR) {
+                        count++;
+                        if (safeSpawn != null) {
+                            p.teleportAsync(safeSpawn).whenComplete((ok, ex) -> {
+                                if (plugin.isEnabled()) {
+                                    Bukkit.getScheduler().runTask(plugin, () -> {
+                                        if (p.isOnline()) {
+                                            p.setGameMode(GameMode.SURVIVAL);
+                                            p.sendMessage(msg);
+                                        }
+                                    });
+                                }
+                            });
+                        } else {
+                            p.setGameMode(GameMode.SURVIVAL);
+                            p.sendMessage(msg);
+                        }
+                    }
+                }
+                if (restoreQueue.isEmpty()) {
+                    task.cancel();
+                }
+            }, 1L, 1L);
+        }
 
         if (announceCancelled) {
             Bukkit.broadcast(Component.text("⚔ [BATTLE ROYALE] ", NamedTextColor.RED, TextDecoration.BOLD)
@@ -866,37 +1198,43 @@ public class BattleRoyaleManager {
         if (bossBar != null) {
             player.showBossBar(bossBar);
         }
-        if (!alivePlayers.contains(player.getUniqueId()) && !player.isOp() && !player.hasPermission("teams.admin")) {
-            if (arenaWorld != null) {
-                Location centerTop = findSafeSurface(arenaWorld, (int) Math.round(centerX), (int) Math.round(centerZ)).add(0, 8, 0);
-                player.teleport(centerTop);
+        UUID uid = player.getUniqueId();
+        if (alivePlayers.contains(uid)) {
+            if (compassManager != null && cachedCompassTarget != null) {
+                compassManager.giveOrUpdatePlayerCompass(player, CompassEventType.BATTLE_ROYALE, cachedCompassTarget, cachedCompassLabel);
             }
+            return;
+        }
+
+        boolean shouldSpectate = eliminatedPlayers.contains(uid) || (!player.isOp() && !player.hasPermission("teams.admin"));
+        if (shouldSpectate) {
             player.setGameMode(GameMode.SPECTATOR);
-            putIntoSpectator.add(player.getUniqueId());
+            putIntoSpectator.add(uid);
+            if (arenaWorld != null) {
+                Location specTarget = getFallbackArenaSpawn(arenaWorld).clone().add(0, 8, 0);
+                player.teleportAsync(specTarget);
+            }
             player.sendMessage(Component.text("⚔ O Battle Royale Final já está em andamento! Você entrou como Espectador.", NamedTextColor.YELLOW));
         }
     }
 
     private void updateCompasses() {
-        if (!active || compassManager == null || arenaWorld == null) {
+        if (!active || compassManager == null || arenaWorld == null || cachedCompassTarget == null) {
             return;
         }
-        int curRadius = getCurrentRadiusBlocks();
-        Location target = new Location(arenaWorld, centerX, arenaWorld.getSpawnLocation().getY(), centerZ);
-        String label = "Centro da Safezone (±" + curRadius + ")";
         for (UUID uid : alivePlayers) {
             Player p = Bukkit.getPlayer(uid);
             if (p != null && p.isOnline() && !p.isDead()) {
-                compassManager.giveOrUpdatePlayerCompass(p, CompassEventType.BATTLE_ROYALE, target, label);
+                compassManager.giveOrUpdatePlayerCompass(p, CompassEventType.BATTLE_ROYALE, cachedCompassTarget, cachedCompassLabel);
             }
         }
     }
 
-    private void updateBossBar() {
+    private void updateBossBar(int teamsCount) {
         if (bossBar == null || !active) {
             return;
         }
-        bossBar.name(buildBossBarTitle());
+        bossBar.name(buildBossBarTitle(teamsCount));
 
         float progress = 1.0f;
         if (phaseState == PhaseState.HOLDING) {
@@ -916,9 +1254,8 @@ public class BattleRoyaleManager {
         bossBar.progress(progress);
     }
 
-    private Component buildBossBarTitle() {
+    private Component buildBossBarTitle(int teamsCount) {
         int curRadius = getCurrentRadiusBlocks();
-        int teamsCount = getAliveTeamsMap().size();
         String phaseStr = switch (phaseState) {
             case HOLDING -> "Fecha em " + formatTime(phaseTimerSeconds);
             case SHRINKING -> "FECHANDO p/ ±" + targetRadiusOnShrink + " (" + formatTime(phaseTimerSeconds) + ")";
@@ -967,7 +1304,7 @@ public class BattleRoyaleManager {
         Bukkit.broadcast(msg);
         for (Player p : Bukkit.getOnlinePlayers()) {
             p.showTitle(title);
-            p.playSound(p.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, SoundCategory.RECORDS, 0.9f, 1.0f);
+            p.playSound(p.getLocation(scratchLoc), Sound.ENTITY_ENDER_DRAGON_GROWL, SoundCategory.RECORDS, 0.9f, 1.0f);
         }
     }
 
