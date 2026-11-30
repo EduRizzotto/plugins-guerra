@@ -198,9 +198,29 @@ public class NetherStormManager {
         Location spawn = world.getSpawnLocation();
         ThreadLocalRandom rng = ThreadLocalRandom.current();
 
-        for (int attempt = 0; attempt < 30; attempt++) {
+        for (int attempt = 0; attempt < 40; attempt++) {
             double angle = rng.nextDouble(0, Math.PI * 2);
             double dist = rng.nextDouble(MIN_SPAWN_RADIUS, MAX_SPAWN_RADIUS);
+            int x = spawn.getBlockX() + (int) Math.round(Math.cos(angle) * dist);
+            int z = spawn.getBlockZ() + (int) Math.round(Math.sin(angle) * dist);
+            if (!world.isChunkLoaded(x >> 4, z >> 4)) {
+                continue;
+            }
+
+            Block highest = world.getHighestBlockAt(x, z);
+            Material surface = highest.getType();
+            if (surface == Material.WATER || surface == Material.LAVA || surface == Material.KELP_PLANT) {
+                continue;
+            }
+            Location candidate = highest.getLocation();
+            double ravineAngle = rng.nextDouble(0, Math.PI);
+            startStormAt(candidate, ravineAngle);
+            return candidate;
+        }
+
+        for (int attempt = 0; attempt < 4; attempt++) {
+            double angle = rng.nextDouble(0, Math.PI * 2);
+            double dist = rng.nextDouble(MIN_SPAWN_RADIUS, 300);
             int x = spawn.getBlockX() + (int) Math.round(Math.cos(angle) * dist);
             int z = spawn.getBlockZ() + (int) Math.round(Math.sin(angle) * dist);
 
@@ -734,8 +754,8 @@ public class NetherStormManager {
                 spawnRiftCrystalAndHologram();
             }
 
-            world.spawnParticle(Particle.FLAME, crystalLocation.clone().add(0, 0.5, 0), 30, 2.0, 1.4, 2.0, 0.05);
-            world.spawnParticle(Particle.LAVA, crystalLocation.clone().add(0, 0.4, 0), 10, 1.4, 0.8, 1.4, 0.02);
+            world.spawnParticle(Particle.FLAME, crystalLocation.getX(), crystalLocation.getY() + 0.5, crystalLocation.getZ(), 30, 2.0, 1.4, 2.0, 0.05);
+            world.spawnParticle(Particle.LAVA, crystalLocation.getX(), crystalLocation.getY() + 0.4, crystalLocation.getZ(), 10, 1.4, 0.8, 1.4, 0.02);
 
             if (!fissureParticlePoints.isEmpty()) {
                 ThreadLocalRandom rng = ThreadLocalRandom.current();
@@ -744,7 +764,7 @@ public class NetherStormManager {
                     Location pLoc = fissureParticlePoints.get(rng.nextInt(fissureParticlePoints.size()));
                     if (world.isChunkLoaded(pLoc.getBlockX() >> 4, pLoc.getBlockZ() >> 4)) {
                         world.spawnParticle(Particle.FLAME, pLoc, 8, 1.8, 2.5, 1.8, 0.04);
-                        world.spawnParticle(Particle.LARGE_SMOKE, pLoc.clone().add(0, 2.0, 0), 2, 1.4, 2.2, 1.4, 0.02);
+                        world.spawnParticle(Particle.LARGE_SMOKE, pLoc.getX(), pLoc.getY() + 2.0, pLoc.getZ(), 2, 1.4, 2.2, 1.4, 0.02);
                     }
                 }
             }
@@ -755,7 +775,9 @@ public class NetherStormManager {
             }
         }
 
-        updateCompasses();
+        if (secondsRemaining % 5 == 0) {
+            updateCompasses();
+        }
         updateHologramAndBossBar();
 
         if (secondsRemaining == 300 || secondsRemaining == 120 || secondsRemaining == 60) {

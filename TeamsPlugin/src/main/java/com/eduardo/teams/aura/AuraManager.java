@@ -217,6 +217,21 @@ public class AuraManager {
 
     private BukkitTask particleTask;
     private double globalStep = 0.0;
+    private final Location scratchLoc = new Location(null, 0, 0, 0);
+
+    private static final int RAINBOW_PALETTE_SIZE = 64;
+    private static final Particle.DustOptions[] RAINBOW_STRAND_PALETTE = new Particle.DustOptions[RAINBOW_PALETTE_SIZE];
+    private static final Particle.DustOptions[] RAINBOW_FOOT_PALETTE = new Particle.DustOptions[RAINBOW_PALETTE_SIZE];
+
+    static {
+        for (int i = 0; i < RAINBOW_PALETTE_SIZE; i++) {
+            float hue = i / (float) RAINBOW_PALETTE_SIZE;
+            int rgb = java.awt.Color.HSBtoRGB(hue, 0.95f, 1.0f);
+            Color c = Color.fromRGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+            RAINBOW_STRAND_PALETTE[i] = new Particle.DustOptions(c, 1.35f);
+            RAINBOW_FOOT_PALETTE[i] = new Particle.DustOptions(c, 1.15f);
+        }
+    }
 
     public AuraManager(TeamsPlugin plugin) {
         this.plugin = plugin;
@@ -236,6 +251,9 @@ public class AuraManager {
 
     private void startParticleTask() {
         this.particleTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+            if (activeColorByPlayer.isEmpty()) {
+                return;
+            }
             globalStep += 0.28;
             for (Player player : Bukkit.getOnlinePlayers()) {
                 if (!player.isValid() || player.isDead()) {
@@ -255,7 +273,7 @@ public class AuraManager {
     }
 
     private void spawnAuraParticles(Player player, AuraColor auraColor, double step) {
-        Location base = player.getLocation();
+        Location base = player.getLocation(scratchLoc);
         World world = base.getWorld();
         if (world == null) {
             return;
@@ -278,9 +296,8 @@ public class AuraManager {
                 if (hue < 0) {
                     hue += 1.0f;
                 }
-                int rgb = java.awt.Color.HSBtoRGB(hue, 0.95f, 1.0f);
-                Color particleColor = Color.fromRGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
-                dust = new Particle.DustOptions(particleColor, 1.35f);
+                int idx = Math.min(RAINBOW_PALETTE_SIZE - 1, (int) (hue * RAINBOW_PALETTE_SIZE));
+                dust = RAINBOW_STRAND_PALETTE[idx];
             } else {
                 dust = auraColor.getCachedStrandDust();
             }
@@ -298,9 +315,8 @@ public class AuraManager {
             if (hue < 0) {
                 hue += 1.0f;
             }
-            int rgb = java.awt.Color.HSBtoRGB(hue, 0.95f, 1.0f);
-            Color footColor = Color.fromRGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
-            footDust = new Particle.DustOptions(footColor, 1.15f);
+            int idx = Math.min(RAINBOW_PALETTE_SIZE - 1, (int) (hue * RAINBOW_PALETTE_SIZE));
+            footDust = RAINBOW_FOOT_PALETTE[idx];
         } else {
             footDust = auraColor.getCachedFootDust();
         }

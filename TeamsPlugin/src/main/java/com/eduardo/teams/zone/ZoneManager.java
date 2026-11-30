@@ -81,20 +81,31 @@ public class ZoneManager {
             return blockPvp;
         }
 
-        public boolean contains(Location loc) {
-            if (loc == null) {
+        public boolean contains(org.bukkit.block.Block block) {
+            if (block == null) {
                 return false;
             }
-            World world = loc.getWorld();
-            if (world == null || !world.getName().equalsIgnoreCase(worldName)) {
+            int x = block.getX();
+            int y = block.getY();
+            int z = block.getZ();
+            if (x < minX || x > maxX || y < minY || y > maxY || z < minZ || z > maxZ) {
+                return false;
+            }
+            return block.getWorld().getName().equalsIgnoreCase(worldName);
+        }
+
+        public boolean contains(Location loc) {
+            if (loc == null) {
                 return false;
             }
             int x = loc.getBlockX();
             int y = loc.getBlockY();
             int z = loc.getBlockZ();
-            return x >= minX && x <= maxX
-                    && y >= minY && y <= maxY
-                    && z >= minZ && z <= maxZ;
+            if (x < minX || x > maxX || y < minY || y > maxY || z < minZ || z > maxZ) {
+                return false;
+            }
+            World world = loc.getWorld();
+            return world != null && world.getName().equalsIgnoreCase(worldName);
         }
 
         public long getVolume() {
@@ -110,6 +121,18 @@ public class ZoneManager {
         this.plugin = plugin;
         this.zonesFile = new File(plugin.getDataFolder(), "zones.yml");
         loadZones();
+    }
+
+    public boolean isBuildProtected(org.bukkit.block.Block block) {
+        if (block == null || zones.isEmpty()) {
+            return false;
+        }
+        for (ProtectedZone zone : zones.values()) {
+            if (zone.contains(block)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public boolean isBuildProtected(Location loc) {

@@ -65,13 +65,13 @@ public class DoomListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onBlockBreak(BlockBreakEvent event) {
         Block block = event.getBlock();
-        Location loc = block.getLocation();
-        if (!doomManager.isProtectedLocation(loc)) {
+        if (!doomManager.isProtectedBlock(block)) {
             return;
         }
         if (block.getType() == Material.FIRE) {
             return;
         }
+        Location loc = block.getLocation();
         if (doomManager.isPlayerPlacedBlock(loc)) {
             doomManager.unregisterPlayerPlacedBlock(loc);
             return;
@@ -175,20 +175,26 @@ public class DoomListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onEntityExplode(EntityExplodeEvent event) {
+        if (!doomManager.isActive() && !doomManager.isGenerating()) {
+            return;
+        }
         filterProtectedExplosionBlocks(event.blockList());
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onBlockExplode(BlockExplodeEvent event) {
+        if (!doomManager.isActive() && !doomManager.isGenerating()) {
+            return;
+        }
         filterProtectedExplosionBlocks(event.blockList());
     }
 
     private void filterProtectedExplosionBlocks(java.util.List<Block> blocks) {
         blocks.removeIf(block -> {
-            Location loc = block.getLocation();
-            if (!doomManager.isProtectedLocation(loc)) {
+            if (!doomManager.isProtectedBlock(block)) {
                 return false;
             }
+            Location loc = block.getLocation();
             if (doomManager.isPlayerPlacedBlock(loc)) {
                 doomManager.unregisterPlayerPlacedBlock(loc);
                 return false;
@@ -199,15 +205,15 @@ public class DoomListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onEntityChangeBlock(EntityChangeBlockEvent event) {
-        if (doomManager.isProtectedLocation(event.getBlock().getLocation())) {
+        if (doomManager.isProtectedBlock(event.getBlock())) {
             event.setCancelled(true);
         }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onBlockBurn(BlockBurnEvent event) {
-        Location loc = event.getBlock().getLocation();
-        if (doomManager.isProtectedLocation(loc)) {
+        if (doomManager.isProtectedBlock(event.getBlock())) {
+            Location loc = event.getBlock().getLocation();
             if (doomManager.isPlayerPlacedBlock(loc)) {
                 doomManager.unregisterPlayerPlacedBlock(loc);
             } else {
@@ -218,8 +224,8 @@ public class DoomListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onBlockSpread(BlockSpreadEvent event) {
-        if (doomManager.isProtectedLocation(event.getBlock().getLocation())
-                || doomManager.isProtectedLocation(event.getSource().getLocation())) {
+        if (doomManager.isProtectedBlock(event.getBlock())
+                || doomManager.isProtectedBlock(event.getSource())) {
             event.setCancelled(true);
         }
     }
@@ -229,28 +235,31 @@ public class DoomListener implements Listener {
         if (event.getBlock().getType() == Material.FIRE) {
             return;
         }
-        if (doomManager.isProtectedLocation(event.getBlock().getLocation())) {
+        if (doomManager.isProtectedBlock(event.getBlock())) {
             event.setCancelled(true);
         }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onLiquidFlow(BlockFromToEvent event) {
-        if (doomManager.isProtectedLocation(event.getBlock().getLocation())
-                || doomManager.isProtectedLocation(event.getToBlock().getLocation())) {
+        if (doomManager.isProtectedBlock(event.getBlock())
+                || doomManager.isProtectedBlock(event.getToBlock())) {
             event.setCancelled(true);
         }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPistonExtend(BlockPistonExtendEvent event) {
-        if (doomManager.isProtectedLocation(event.getBlock().getLocation())) {
+        if (!doomManager.isActive() && !doomManager.isGenerating()) {
+            return;
+        }
+        if (doomManager.isProtectedBlock(event.getBlock())) {
             event.setCancelled(true);
             return;
         }
         for (Block b : event.getBlocks()) {
-            if (doomManager.isProtectedLocation(b.getLocation())
-                    || doomManager.isProtectedLocation(b.getRelative(event.getDirection()).getLocation())) {
+            if (doomManager.isProtectedBlock(b)
+                    || doomManager.isProtectedBlock(b.getRelative(event.getDirection()))) {
                 event.setCancelled(true);
                 return;
             }
@@ -474,7 +483,7 @@ public class DoomListener implements Listener {
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
         if (doomManager.isActive()) {
-            doomManager.updateEventCompasses();
+            doomManager.handlePlayerJoin(event.getPlayer());
         }
     }
 

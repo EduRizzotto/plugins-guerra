@@ -61,9 +61,9 @@ public class BaseListener implements Listener {
         if (event.getBucket() != Material.LAVA_BUCKET) {
             return;
         }
-        TeamBase base = baseManager.getBaseAt(event.getBlock().getLocation());
+        TeamBase base = baseManager.getBaseAt(event.getBlock());
         if (base == null) {
-            base = baseManager.getBaseAt(event.getBlockClicked().getLocation());
+            base = baseManager.getBaseAt(event.getBlockClicked());
         }
         if (base != null) {
             event.setCancelled(true);
@@ -82,9 +82,9 @@ public class BaseListener implements Listener {
             targetBlock = block.getRelative(dispenser.getFacing());
         }
 
-        TeamBase base = baseManager.getBaseAt(targetBlock.getLocation());
+        TeamBase base = baseManager.getBaseAt(targetBlock);
         if (base == null) {
-            base = baseManager.getBaseAt(block.getLocation());
+            base = baseManager.getBaseAt(block);
         }
         if (base == null) {
             return;
@@ -106,10 +106,9 @@ public class BaseListener implements Listener {
         if (event.getBlock().getType() != Material.LAVA) {
             return;
         }
-        TeamBase fromBase = baseManager.getBaseAt(event.getBlock().getLocation());
-        TeamBase toBase = baseManager.getBaseAt(event.getToBlock().getLocation());
+        TeamBase toBase = baseManager.getBaseAt(event.getToBlock());
         // Impede que lava colocada fora da base escorra para dentro da base
-        if (toBase != null && fromBase == null) {
+        if (toBase != null && baseManager.getBaseAt(event.getBlock()) == null) {
             event.setCancelled(true);
         }
     }
@@ -123,7 +122,7 @@ public class BaseListener implements Listener {
         Block block = event.getBlockPlaced();
         Material type = block.getType();
 
-        TeamBase base = baseManager.getBaseAt(block.getLocation());
+        TeamBase base = baseManager.getBaseAt(block);
         if (base == null) {
             return;
         }
@@ -223,7 +222,7 @@ public class BaseListener implements Listener {
         if (block.getType() != Material.TNT) {
             return;
         }
-        TeamBase base = baseManager.getBaseAt(block.getLocation());
+        TeamBase base = baseManager.getBaseAt(block);
         if (base == null) {
             return;
         }

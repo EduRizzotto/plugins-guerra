@@ -35,6 +35,7 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.event.world.EntitiesLoadEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
@@ -60,7 +61,7 @@ public class CtfListener implements Listener {
             return;
         }
         Block block = event.getBlock();
-        TeamFlag flag = ctfManager.getFlagAtBlock(block.getLocation());
+        TeamFlag flag = ctfManager.getFlagAtBlock(block);
         if (flag != null) {
             event.setCancelled(true);
             if (flag.getStatus() == FlagStatus.AT_BASE) {
@@ -69,7 +70,7 @@ public class CtfListener implements Listener {
             return;
         }
 
-        if (ctfManager.isSupportBlockOfActiveFlag(block.getLocation())) {
+        if (ctfManager.isSupportBlockOfActiveFlag(block)) {
             event.setCancelled(true);
             event.getPlayer().sendMessage(Component.text("🚩 Você não pode quebrar o bloco de suporte de uma bandeira do Capture The Flag!", NamedTextColor.RED));
         }
@@ -99,7 +100,7 @@ public class CtfListener implements Listener {
 
         Block clicked = event.getClickedBlock();
         if (clicked != null && (event.getAction() == Action.RIGHT_CLICK_BLOCK || event.getAction() == Action.LEFT_CLICK_BLOCK)) {
-            TeamFlag flag = ctfManager.getFlagAtBlock(clicked.getLocation());
+            TeamFlag flag = ctfManager.getFlagAtBlock(clicked);
             if (flag != null && flag.getStatus() == FlagStatus.AT_BASE) {
                 event.setCancelled(true);
                 ctfManager.tryStealFlagFromBase(player, flag);
@@ -123,7 +124,7 @@ public class CtfListener implements Listener {
             event.getPlayer().sendMessage(Component.text("🚩 Você não pode colocar a bandeira no chão! Entre no raio da sua base para capturá-la!", NamedTextColor.RED));
             return;
         }
-        if (ctfManager.isActive() && ctfManager.isProtectedFlagOrSupportBlock(event.getBlock().getLocation())) {
+        if (ctfManager.isActive() && ctfManager.isProtectedFlagOrSupportBlock(event.getBlock())) {
             event.setCancelled(true);
         }
     }
@@ -133,7 +134,7 @@ public class CtfListener implements Listener {
         if (!ctfManager.isActive()) {
             return;
         }
-        event.blockList().removeIf(b -> ctfManager.isProtectedFlagOrSupportBlock(b.getLocation()));
+        event.blockList().removeIf(ctfManager::isProtectedFlagOrSupportBlock);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -141,19 +142,19 @@ public class CtfListener implements Listener {
         if (!ctfManager.isActive()) {
             return;
         }
-        event.blockList().removeIf(b -> ctfManager.isProtectedFlagOrSupportBlock(b.getLocation()));
+        event.blockList().removeIf(ctfManager::isProtectedFlagOrSupportBlock);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onBlockBurn(BlockBurnEvent event) {
-        if (ctfManager.isActive() && ctfManager.isProtectedFlagOrSupportBlock(event.getBlock().getLocation())) {
+        if (ctfManager.isActive() && ctfManager.isProtectedFlagOrSupportBlock(event.getBlock())) {
             event.setCancelled(true);
         }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onLiquidFlowBreakBanner(BlockFromToEvent event) {
-        if (ctfManager.isActive() && ctfManager.isProtectedFlagOrSupportBlock(event.getToBlock().getLocation())) {
+        if (ctfManager.isActive() && ctfManager.isProtectedFlagOrSupportBlock(event.getToBlock())) {
             event.setCancelled(true);
         }
     }
@@ -163,7 +164,7 @@ public class CtfListener implements Listener {
         if (!ctfManager.isActive()) {
             return;
         }
-        TeamFlag flag = ctfManager.getFlagAtBlock(event.getBlock().getLocation());
+        TeamFlag flag = ctfManager.getFlagAtBlock(event.getBlock());
         if (flag != null && flag.getStatus() == FlagStatus.AT_BASE) {
             event.setCancelled(true);
         }
@@ -175,8 +176,8 @@ public class CtfListener implements Listener {
             return;
         }
         for (Block b : event.getBlocks()) {
-            if (ctfManager.isProtectedFlagOrSupportBlock(b.getLocation())
-                    || ctfManager.isProtectedFlagOrSupportBlock(b.getRelative(event.getDirection()).getLocation())) {
+            if (ctfManager.isProtectedFlagOrSupportBlock(b)
+                    || ctfManager.isProtectedFlagOrSupportBlock(b.getRelative(event.getDirection()))) {
                 event.setCancelled(true);
                 return;
             }
@@ -189,7 +190,7 @@ public class CtfListener implements Listener {
             return;
         }
         for (Block b : event.getBlocks()) {
-            if (ctfManager.isProtectedFlagOrSupportBlock(b.getLocation())) {
+            if (ctfManager.isProtectedFlagOrSupportBlock(b)) {
                 event.setCancelled(true);
                 return;
             }
@@ -337,5 +338,10 @@ public class CtfListener implements Listener {
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
         ctfManager.handlePlayerJoin(event.getPlayer());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onEntitiesLoad(EntitiesLoadEvent event) {
+        ctfManager.onChunkEntitiesLoaded(event.getChunk());
     }
 }

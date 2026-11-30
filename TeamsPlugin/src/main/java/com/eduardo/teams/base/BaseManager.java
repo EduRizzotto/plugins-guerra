@@ -127,18 +127,29 @@ public class BaseManager {
             return centerZ + BASE_RADIUS;
         }
 
+        public boolean contains(org.bukkit.block.Block block) {
+            if (block == null) {
+                return false;
+            }
+            int x = block.getX();
+            int z = block.getZ();
+            if (x < getMinX() || x > getMaxX() || z < getMinZ() || z > getMaxZ()) {
+                return false;
+            }
+            return block.getWorld().getName().equalsIgnoreCase(worldName);
+        }
+
         public boolean contains(Location loc) {
             if (loc == null) {
                 return false;
             }
-            World world = loc.getWorld();
-            if (world == null || !world.getName().equalsIgnoreCase(worldName)) {
-                return false;
-            }
             int x = loc.getBlockX();
             int z = loc.getBlockZ();
-            return x >= getMinX() && x <= getMaxX()
-                    && z >= getMinZ() && z <= getMaxZ();
+            if (x < getMinX() || x > getMaxX() || z < getMinZ() || z > getMaxZ()) {
+                return false;
+            }
+            World world = loc.getWorld();
+            return world != null && world.getName().equalsIgnoreCase(worldName);
         }
 
         public boolean overlaps(String otherWorld, int otherCenterX, int otherCenterZ) {
@@ -247,6 +258,18 @@ public class BaseManager {
             return null;
         }
         return basesByTeam.get(teamName.toLowerCase(Locale.ROOT));
+    }
+
+    public TeamBase getBaseAt(org.bukkit.block.Block block) {
+        if (block == null || basesByTeam.isEmpty()) {
+            return null;
+        }
+        for (TeamBase base : basesByTeam.values()) {
+            if (base.contains(block)) {
+                return base;
+            }
+        }
+        return null;
     }
 
     public TeamBase getBaseAt(Location loc) {

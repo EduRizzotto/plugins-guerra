@@ -324,6 +324,21 @@ public class DoomManager {
     /**
      * Verifica se uma localizacao esta dentro da regiao protegida da Fortaleza DOOM.
      */
+    public boolean isProtectedBlock(Block block) {
+        if ((!active && !generating) || block == null || dungeonWorld == null) {
+            return false;
+        }
+        int x = block.getX();
+        int y = block.getY();
+        int z = block.getZ();
+        if (x < (originX - HALF_WIDTH - 2) || x > (originX + HALF_WIDTH + 2)
+                || y < (baseY + MIN_DY - 4) || y > (baseY + MAX_DY + 3)
+                || z < (originZ + MIN_DZ - 3) || z > (originZ + MAX_DZ + 2)) {
+            return false;
+        }
+        return dungeonWorld.equals(block.getWorld());
+    }
+
     public boolean isProtectedLocation(Location loc) {
         if ((!active && !generating) || loc == null || dungeonWorld == null) {
             return false;
@@ -1717,14 +1732,20 @@ public class DoomManager {
         verifyCarrierAndDroppedArtifactState();
         spawnOrUpdateHolograms();
         updateBossBar();
-        updateEventCompasses();
-
-        if (entranceLocation != null) {
-            dungeonWorld.spawnParticle(Particle.SOUL_FIRE_FLAME, entranceLocation.clone().add(0, 1.5, 2.0), 15, 1.6, 1.2, 0.4, 0.02);
+        if (carrierId != null) {
+            if (tickCounter % 2 == 0) {
+                updateEventCompasses();
+            }
+        } else if (tickCounter % 5 == 0) {
+            updateEventCompasses();
         }
-        if (chestLocation != null && !artifactClaimed) {
-            dungeonWorld.spawnParticle(Particle.SOUL_FIRE_FLAME, chestLocation.clone().add(0.5, 0.8, 0.5), 14, 0.4, 0.5, 0.4, 0.02);
-            dungeonWorld.spawnParticle(Particle.TOTEM_OF_UNDYING, chestLocation.clone().add(0.5, 1.1, 0.5), 8, 0.35, 0.4, 0.35, 0.05);
+
+        if (entranceLocation != null && dungeonWorld.isChunkLoaded(entranceLocation.getBlockX() >> 4, entranceLocation.getBlockZ() >> 4)) {
+            dungeonWorld.spawnParticle(Particle.SOUL_FIRE_FLAME, entranceLocation.getX(), entranceLocation.getY() + 1.5, entranceLocation.getZ() + 2.0, 15, 1.6, 1.2, 0.4, 0.02);
+        }
+        if (chestLocation != null && !artifactClaimed && dungeonWorld.isChunkLoaded(chestLocation.getBlockX() >> 4, chestLocation.getBlockZ() >> 4)) {
+            dungeonWorld.spawnParticle(Particle.SOUL_FIRE_FLAME, chestLocation.getX() + 0.5, chestLocation.getY() + 0.8, chestLocation.getZ() + 0.5, 14, 0.4, 0.5, 0.4, 0.02);
+            dungeonWorld.spawnParticle(Particle.TOTEM_OF_UNDYING, chestLocation.getX() + 0.5, chestLocation.getY() + 1.1, chestLocation.getZ() + 0.5, 8, 0.35, 0.4, 0.35, 0.05);
         }
 
         if (tickCounter % 6 == 0 && !artifactClaimed) {
@@ -1907,6 +1928,27 @@ public class DoomManager {
         if (dungeonWorld == null) {
             return;
         }
+        // Fast-exit se nenhum jogador do mundo estiver proximo da caixa da Fortaleza DOOM
+        int minBoxX = originX - HALF_WIDTH - 25;
+        int maxBoxX = originX + HALF_WIDTH + 25;
+        int minBoxZ = originZ + MIN_DZ - 25;
+        int maxBoxZ = originZ + MAX_DZ + 25;
+        List<Player> playersNearFortress = new ArrayList<>();
+        for (Player p : dungeonWorld.getPlayers()) {
+            if (p.isDead() || p.getGameMode() == GameMode.SPECTATOR) {
+                continue;
+            }
+            Location pl = p.getLocation();
+            int px = pl.getBlockX();
+            int pz = pl.getBlockZ();
+            if (px >= minBoxX && px <= maxBoxX && pz >= minBoxZ && pz <= maxBoxZ) {
+                playersNearFortress.add(p);
+            }
+        }
+        if (playersNearFortress.isEmpty()) {
+            return;
+        }
+
         spawnedMobIds.removeIf(uuid -> {
             Entity e = Bukkit.getEntity(uuid);
             return e == null || !e.isValid() || e.isDead();
@@ -1916,12 +1958,18 @@ public class DoomManager {
         }
 
         for (SpawnerPoint sp : spawnerPoints) {
-            Location spLoc = new Location(dungeonWorld, originX + sp.dx() + 0.5, baseY + sp.dy(), originZ + sp.dz() + 0.5);
+            int spBlockX = originX + sp.dx();
+            int spBlockZ = originZ + sp.dz();
+            if (!dungeonWorld.isChunkLoaded(spBlockX >> 4, spBlockZ >> 4)
+                    || !dungeonWorld.getChunkAt(spBlockX >> 4, spBlockZ >> 4).isEntitiesLoaded()) {
+                continue;
+            }
+            Location spLoc = new Location(dungeonWorld, spBlockX + 0.5, baseY + sp.dy(), spBlockZ + 0.5);
             boolean playerNear = false;
             int nearbyMobs = 0;
 
-            for (Player p : dungeonWorld.getPlayers()) {
-                if (!p.isDead() && p.getLocation().distanceSquared(spLoc) <= 20.0 * 20.0) {
+            for (Player p : playersNearFortress) {
+                if (p.getLocation().distanceSquared(spLoc) <= 20.0 * 20.0) {
                     playerNear = true;
                     break;
                 }
@@ -2211,6 +2259,11 @@ public class DoomManager {
     }
 
     private UUID updateSingleHologram(UUID currentId, Location holoLoc, Component text) {
+        World w = holoLoc.getWorld();
+        if (w == null || !w.isChunkLoaded(holoLoc.getBlockX() >> 4, holoLoc.getBlockZ() >> 4)
+                || !w.getChunkAt(holoLoc.getBlockX() >> 4, holoLoc.getBlockZ() >> 4).isEntitiesLoaded()) {
+            return currentId;
+        }
         TextDisplay display = null;
         if (currentId != null) {
             Entity entity = Bukkit.getEntity(currentId);
@@ -2218,8 +2271,8 @@ public class DoomManager {
                 display = td;
             }
         }
-        if (display == null && holoLoc.getWorld() != null) {
-            display = holoLoc.getWorld().spawn(holoLoc, TextDisplay.class, td -> {
+        if (display == null) {
+            display = w.spawn(holoLoc, TextDisplay.class, td -> {
                 td.setBillboard(Display.Billboard.CENTER);
                 td.setSeeThrough(true);
                 td.setShadowed(true);
@@ -2230,7 +2283,9 @@ public class DoomManager {
             });
         }
         if (display != null) {
-            display.text(text);
+            if (!java.util.Objects.equals(display.text(), text)) {
+                display.text(text);
+            }
             return display.getUniqueId();
         }
         return currentId;
@@ -2309,15 +2364,24 @@ public class DoomManager {
 
         if (doomBossBar == null) {
             doomBossBar = BossBar.bossBar(title, progress, barColor, BossBar.Overlay.PROGRESS);
+            for (Player online : Bukkit.getOnlinePlayers()) {
+                online.showBossBar(doomBossBar);
+            }
         } else {
             doomBossBar.name(title);
             doomBossBar.progress(progress);
             doomBossBar.color(barColor);
         }
+    }
 
-        for (Player online : Bukkit.getOnlinePlayers()) {
-            online.showBossBar(doomBossBar);
+    public void handlePlayerJoin(Player player) {
+        if (!active || player == null) {
+            return;
         }
+        if (doomBossBar != null) {
+            player.showBossBar(doomBossBar);
+        }
+        updateEventCompasses();
     }
 
     private void clearBossBar() {

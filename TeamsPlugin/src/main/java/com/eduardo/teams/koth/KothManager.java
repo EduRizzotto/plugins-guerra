@@ -79,6 +79,7 @@ public class KothManager {
     private final Map<String, Integer> capturePointsByTeam = new LinkedHashMap<>();
     // BossBars ativas apenas para times que tem capturePoints > 0
     private final Map<String, BossBar> teamBossBars = new LinkedHashMap<>();
+    private final Location scratchLoc = new Location(null, 0, 0, 0);
 
     private BukkitTask tickTask;
     private BukkitTask autoTask;
@@ -97,6 +98,7 @@ public class KothManager {
         this.tickTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tick, 20L, 20L);
         this.autoTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
             if (!active
+                    && !plugin.isBattleRoyaleActive()
                     && LocalTime.now().getHour() >= 12
                     && !Bukkit.getOnlinePlayers().isEmpty()
                     && !teamManager.getAllTeams().isEmpty()) {
@@ -145,11 +147,15 @@ public class KothManager {
         ThreadLocalRandom rng = ThreadLocalRandom.current();
         Location chosen = null;
 
-        for (int attempt = 0; attempt < 30; attempt++) {
+        // 1. Prioriza chunks ja carregados para evitar pico sincrono no Terralith
+        for (int attempt = 0; attempt < 40; attempt++) {
             double angle = rng.nextDouble(0, Math.PI * 2);
             double dist = rng.nextDouble(MIN_SPAWN_RADIUS, MAX_SPAWN_RADIUS);
             int x = spawn.getBlockX() + (int) Math.round(Math.cos(angle) * dist);
             int z = spawn.getBlockZ() + (int) Math.round(Math.sin(angle) * dist);
+            if (!world.isChunkLoaded(x >> 4, z >> 4)) {
+                continue;
+            }
 
             Block highest = world.getHighestBlockAt(x, z);
             Material surface = highest.getType();
@@ -158,6 +164,23 @@ public class KothManager {
             }
             chosen = highest.getLocation().add(0, 1, 0).toBlockLocation();
             break;
+        }
+
+        if (chosen == null) {
+            for (int attempt = 0; attempt < 3; attempt++) {
+                double angle = rng.nextDouble(0, Math.PI * 2);
+                double dist = rng.nextDouble(MIN_SPAWN_RADIUS, 260);
+                int x = spawn.getBlockX() + (int) Math.round(Math.cos(angle) * dist);
+                int z = spawn.getBlockZ() + (int) Math.round(Math.sin(angle) * dist);
+
+                Block highest = world.getHighestBlockAt(x, z);
+                Material surface = highest.getType();
+                if (surface == Material.WATER || surface == Material.LAVA || surface.isAir()) {
+                    continue;
+                }
+                chosen = highest.getLocation().add(0, 1, 0).toBlockLocation();
+                break;
+            }
         }
 
         if (chosen == null) {
@@ -435,10 +458,10 @@ public class KothManager {
 
         World world = topCaptureCenter.getWorld();
         if (world != null && world.isChunkLoaded(topCaptureCenter.getBlockX() >> 4, topCaptureCenter.getBlockZ() >> 4)) {
-            world.spawnParticle(Particle.END_ROD, topCaptureCenter.clone().add(0, 0.5, 0), 8, 2.5, 0.4, 2.5, 0.02);
+            world.spawnParticle(Particle.END_ROD, topCaptureCenter.getX(), topCaptureCenter.getY() + 0.5, topCaptureCenter.getZ(), 8, 2.5, 0.4, 2.5, 0.02);
         }
 
-        if (compassManager != null) {
+        if (compassManager != null && (secondsRemaining % 5 == 0)) {
             compassManager.giveOrUpdateAllPlayers(CompassEventType.KOTH, topCaptureCenter, "Topo da Torre");
         }
 
@@ -453,7 +476,7 @@ public class KothManager {
                 if (p.isDead() || p.getGameMode() == GameMode.SPECTATOR) {
                     continue;
                 }
-                Location ploc = p.getLocation();
+                Location ploc = p.getLocation(scratchLoc);
                 if (ploc.getBlockY() < topY || ploc.getBlockY() > topY + 5) {
                     continue;
                 }
@@ -531,14 +554,13 @@ public class KothManager {
             if (bar == null) {
                 bar = BossBar.bossBar(title, progress, mapBossBarColor(team.getColor()), BossBar.Overlay.NOTCHED_10);
                 teamBossBars.put(teamKey, bar);
+                for (Player online : Bukkit.getOnlinePlayers()) {
+                    online.showBossBar(bar);
+                }
             } else {
                 bar.name(title);
                 bar.progress(progress);
                 bar.color(mapBossBarColor(team.getColor()));
-            }
-
-            for (Player online : Bukkit.getOnlinePlayers()) {
-                online.showBossBar(bar);
             }
         }
     }

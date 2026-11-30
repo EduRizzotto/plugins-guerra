@@ -66,7 +66,7 @@ public class ZoneListener implements Listener {
         if (canBypassBuild(event.getPlayer())) {
             return;
         }
-        if (zoneManager.isBuildProtected(event.getBlock().getLocation())) {
+        if (zoneManager.isBuildProtected(event.getBlock())) {
             event.setCancelled(true);
             event.getPlayer().sendActionBar(Component.text("🔒 Você não pode quebrar blocos nesta área protegida!", NamedTextColor.RED));
         }
@@ -79,7 +79,7 @@ public class ZoneListener implements Listener {
         }
         if (event instanceof BlockMultiPlaceEvent multi) {
             for (BlockState state : multi.getReplacedBlockStates()) {
-                if (zoneManager.isBuildProtected(state.getLocation())) {
+                if (zoneManager.isBuildProtected(state.getBlock())) {
                     event.setCancelled(true);
                     event.getPlayer().sendActionBar(Component.text("🔒 Você não pode colocar blocos nesta área protegida!", NamedTextColor.RED));
                     return;
@@ -87,7 +87,7 @@ public class ZoneListener implements Listener {
             }
             return;
         }
-        if (zoneManager.isBuildProtected(event.getBlock().getLocation())) {
+        if (zoneManager.isBuildProtected(event.getBlock())) {
             event.setCancelled(true);
             event.getPlayer().sendActionBar(Component.text("🔒 Você não pode colocar blocos nesta área protegida!", NamedTextColor.RED));
         }
@@ -98,8 +98,8 @@ public class ZoneListener implements Listener {
         if (canBypassBuild(event.getPlayer())) {
             return;
         }
-        if (zoneManager.isBuildProtected(event.getBlock().getLocation())
-                || zoneManager.isBuildProtected(event.getBlockClicked().getLocation())) {
+        if (zoneManager.isBuildProtected(event.getBlock())
+                || zoneManager.isBuildProtected(event.getBlockClicked())) {
             event.setCancelled(true);
             event.getPlayer().sendActionBar(Component.text("🔒 Você não pode usar baldes nesta área protegida!", NamedTextColor.RED));
         }
@@ -110,8 +110,8 @@ public class ZoneListener implements Listener {
         if (canBypassBuild(event.getPlayer())) {
             return;
         }
-        if (zoneManager.isBuildProtected(event.getBlock().getLocation())
-                || zoneManager.isBuildProtected(event.getBlockClicked().getLocation())) {
+        if (zoneManager.isBuildProtected(event.getBlock())
+                || zoneManager.isBuildProtected(event.getBlockClicked())) {
             event.setCancelled(true);
             event.getPlayer().sendActionBar(Component.text("🔒 Você não pode usar baldes nesta área protegida!", NamedTextColor.RED));
         }
@@ -146,23 +146,23 @@ public class ZoneListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onEntityExplode(EntityExplodeEvent event) {
-        event.blockList().removeIf(block -> zoneManager.isBuildProtected(block.getLocation()));
+        event.blockList().removeIf(zoneManager::isBuildProtected);
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBlockExplode(BlockExplodeEvent event) {
-        event.blockList().removeIf(block -> zoneManager.isBuildProtected(block.getLocation()));
+        event.blockList().removeIf(zoneManager::isBuildProtected);
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onPistonExtend(BlockPistonExtendEvent event) {
-        if (zoneManager.isBuildProtected(event.getBlock().getLocation())) {
+        if (zoneManager.isBuildProtected(event.getBlock())) {
             event.setCancelled(true);
             return;
         }
         for (Block block : event.getBlocks()) {
-            if (zoneManager.isBuildProtected(block.getLocation())
-                    || zoneManager.isBuildProtected(block.getRelative(event.getDirection()).getLocation())) {
+            if (zoneManager.isBuildProtected(block)
+                    || zoneManager.isBuildProtected(block.getRelative(event.getDirection()))) {
                 event.setCancelled(true);
                 return;
             }
@@ -171,13 +171,13 @@ public class ZoneListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onPistonRetract(BlockPistonRetractEvent event) {
-        if (zoneManager.isBuildProtected(event.getBlock().getLocation())) {
+        if (zoneManager.isBuildProtected(event.getBlock())) {
             event.setCancelled(true);
             return;
         }
         for (Block block : event.getBlocks()) {
-            if (zoneManager.isBuildProtected(block.getLocation())
-                    || zoneManager.isBuildProtected(block.getRelative(event.getDirection()).getLocation())) {
+            if (zoneManager.isBuildProtected(block)
+                    || zoneManager.isBuildProtected(block.getRelative(event.getDirection()))) {
                 event.setCancelled(true);
                 return;
             }
@@ -186,14 +186,14 @@ public class ZoneListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBlockBurn(BlockBurnEvent event) {
-        if (zoneManager.isBuildProtected(event.getBlock().getLocation())) {
+        if (zoneManager.isBuildProtected(event.getBlock())) {
             event.setCancelled(true);
         }
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBlockSpread(BlockSpreadEvent event) {
-        if (zoneManager.isBuildProtected(event.getBlock().getLocation())) {
+        if (zoneManager.isBuildProtected(event.getBlock())) {
             event.setCancelled(true);
         }
     }
@@ -203,7 +203,7 @@ public class ZoneListener implements Listener {
         if (event.getEntity() instanceof Player player && canBypassBuild(player)) {
             return;
         }
-        if (zoneManager.isBuildProtected(event.getBlock().getLocation())) {
+        if (zoneManager.isBuildProtected(event.getBlock())) {
             event.setCancelled(true);
         }
     }

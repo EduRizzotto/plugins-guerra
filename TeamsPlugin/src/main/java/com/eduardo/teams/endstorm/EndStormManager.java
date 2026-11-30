@@ -196,9 +196,29 @@ public class EndStormManager {
         Location spawn = world.getSpawnLocation();
         ThreadLocalRandom rng = ThreadLocalRandom.current();
 
-        for (int attempt = 0; attempt < 30; attempt++) {
+        for (int attempt = 0; attempt < 40; attempt++) {
             double angle = rng.nextDouble(0, Math.PI * 2);
             double dist = rng.nextDouble(MIN_SPAWN_RADIUS, MAX_SPAWN_RADIUS);
+            int x = spawn.getBlockX() + (int) Math.round(Math.cos(angle) * dist);
+            int z = spawn.getBlockZ() + (int) Math.round(Math.sin(angle) * dist);
+            if (!world.isChunkLoaded(x >> 4, z >> 4)) {
+                continue;
+            }
+
+            Block highest = world.getHighestBlockAt(x, z);
+            Material surface = highest.getType();
+            if (surface == Material.WATER || surface == Material.LAVA || surface == Material.KELP_PLANT) {
+                continue;
+            }
+            Location candidate = highest.getLocation();
+            double ravineAngle = rng.nextDouble(0, Math.PI);
+            startStormAt(candidate, ravineAngle);
+            return candidate;
+        }
+
+        for (int attempt = 0; attempt < 4; attempt++) {
+            double angle = rng.nextDouble(0, Math.PI * 2);
+            double dist = rng.nextDouble(MIN_SPAWN_RADIUS, 300);
             int x = spawn.getBlockX() + (int) Math.round(Math.cos(angle) * dist);
             int z = spawn.getBlockZ() + (int) Math.round(Math.sin(angle) * dist);
 
@@ -750,7 +770,7 @@ public class EndStormManager {
                     Location pLoc = fissureParticlePoints.get(rng.nextInt(fissureParticlePoints.size()));
                     if (world.isChunkLoaded(pLoc.getBlockX() >> 4, pLoc.getBlockZ() >> 4)) {
                         world.spawnParticle(Particle.PORTAL, pLoc, 10, 1.8, 2.5, 1.8, 0.25);
-                        world.spawnParticle(Particle.END_ROD, pLoc.clone().add(0, 2.0, 0), 2, 1.4, 2.2, 1.4, 0.02);
+                        world.spawnParticle(Particle.END_ROD, pLoc.getX(), pLoc.getY() + 2.0, pLoc.getZ(), 2, 1.4, 2.2, 1.4, 0.02);
                     }
                 }
             }
@@ -761,7 +781,9 @@ public class EndStormManager {
             }
         }
 
-        updateCompasses();
+        if (secondsRemaining % 5 == 0) {
+            updateCompasses();
+        }
         updateHologramAndBossBar();
 
         if (secondsRemaining == 300 || secondsRemaining == 120 || secondsRemaining == 60) {

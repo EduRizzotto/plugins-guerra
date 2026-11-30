@@ -75,6 +75,7 @@ public class RelicManager {
     private UUID droppedItemEntityId;
     private UUID hologramEntityId;
     private Location lastKnownLocation;
+    private int compassTickCounter = 0;
 
     private BukkitTask tickTask;
     private BukkitTask autoTask;
@@ -86,7 +87,7 @@ public class RelicManager {
         this.relicHologramKey = new NamespacedKey(plugin, "war_relic_hologram");
         this.tickTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tick, 20L, 20L);
         this.autoTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
-            if (state == RelicState.IDLE && !Bukkit.getOnlinePlayers().isEmpty()) {
+            if (state == RelicState.IDLE && !Bukkit.getOnlinePlayers().isEmpty() && !plugin.isBattleRoyaleActive()) {
                 World world = getDefaultOverworld();
                 if (world != null) {
                     spawnRandomRelic(world);
@@ -184,11 +185,15 @@ public class RelicManager {
         ThreadLocalRandom rng = ThreadLocalRandom.current();
         Location chosen = null;
 
-        for (int attempt = 0; attempt < 30; attempt++) {
+        // 1. Prioriza chunks ja carregados para evitar geracao sincrona pesada no Terralith
+        for (int attempt = 0; attempt < 40; attempt++) {
             double angle = rng.nextDouble(0, Math.PI * 2);
             double dist = rng.nextDouble(MIN_RADIUS, MAX_RADIUS);
             int x = center.getBlockX() + (int) Math.round(Math.cos(angle) * dist);
             int z = center.getBlockZ() + (int) Math.round(Math.sin(angle) * dist);
+            if (!world.isChunkLoaded(x >> 4, z >> 4)) {
+                continue;
+            }
 
             Block highest = world.getHighestBlockAt(x, z);
             Material surface = highest.getType();
@@ -197,6 +202,24 @@ public class RelicManager {
             }
             chosen = highest.getLocation().add(0.5, 1.2, 0.5);
             break;
+        }
+
+        // 2. Fallback leve proximo ao spawn caso nenhum chunk carregado na faixa sirva
+        if (chosen == null) {
+            for (int attempt = 0; attempt < 3; attempt++) {
+                double angle = rng.nextDouble(0, Math.PI * 2);
+                double dist = rng.nextDouble(MIN_RADIUS, 260);
+                int x = center.getBlockX() + (int) Math.round(Math.cos(angle) * dist);
+                int z = center.getBlockZ() + (int) Math.round(Math.sin(angle) * dist);
+
+                Block highest = world.getHighestBlockAt(x, z);
+                Material surface = highest.getType();
+                if (surface == Material.WATER || surface == Material.LAVA || surface.isAir()) {
+                    continue;
+                }
+                chosen = highest.getLocation().add(0.5, 1.2, 0.5);
+                break;
+            }
         }
 
         if (chosen == null) {
@@ -219,8 +242,12 @@ public class RelicManager {
         this.waitingTimeoutSeconds = WAITING_PICKUP_TIMEOUT_SECONDS;
         this.carrierId = null;
         this.lastKnownLocation = location.clone();
+        this.compassTickCounter = 0;
 
         dropRelicEntityAt(location);
+        if (compassManager != null) {
+            compassManager.giveOrUpdateAllPlayers(CompassEventType.RELIC, this.lastKnownLocation, "Relíquia no Chão");
+        }
 
         World world = location.getWorld();
         if (world != null) {
@@ -340,11 +367,15 @@ public class RelicManager {
         this.droppedItemEntityId = null;
         this.carrierId = newCarrier.getUniqueId();
         this.lastKnownLocation = newCarrier.getLocation();
+        this.compassTickCounter = 0;
 
         boolean firstPickup = (state == RelicState.WAITING_PICKUP);
         this.state = RelicState.ACTIVE;
 
         applyCarrierGlow(newCarrier);
+        if (compassManager != null) {
+            compassManager.giveOrUpdateAllPlayers(CompassEventType.RELIC, this.lastKnownLocation, newCarrier.getName());
+        }
 
         Title title = Title.title(
                 Component.text("👑 VOCÊ É O PORTADOR!", NamedTextColor.GOLD, TextDecoration.BOLD),
@@ -391,7 +422,11 @@ public class RelicManager {
 
         Location dropLoc = formerCarrier.getLocation();
         this.carrierId = null;
+        this.compassTickCounter = 0;
         dropRelicEntityAt(dropLoc);
+        if (compassManager != null && this.lastKnownLocation != null) {
+            compassManager.giveOrUpdateAllPlayers(CompassEventType.RELIC, this.lastKnownLocation, "Relíquia Caída");
+        }
 
         Team victimTeam = teamManager.getPlayerTeam(formerCarrier.getUniqueId());
         Component victimDisplay = formatPlayerWithTeam(formerCarrier.getName(), victimTeam);
@@ -452,9 +487,10 @@ public class RelicManager {
 
         if (state == RelicState.WAITING_PICKUP) {
             waitingTimeoutSeconds--;
+            compassTickCounter++;
             spawnGroundParticles();
             ensureDroppedEntityValid();
-            if (compassManager != null && lastKnownLocation != null) {
+            if (compassManager != null && lastKnownLocation != null && (compassTickCounter % 4 == 0)) {
                 compassManager.giveOrUpdateAllPlayers(CompassEventType.RELIC, lastKnownLocation, "Relíquia no Chão");
             }
             if (waitingTimeoutSeconds <= 0) {
@@ -470,13 +506,14 @@ public class RelicManager {
 
         if (state == RelicState.ACTIVE) {
             secondsLeft--;
+            compassTickCounter++;
 
             if (carrierId != null) {
                 Player carrier = Bukkit.getPlayer(carrierId);
                 if (carrier != null && carrier.isOnline() && !carrier.isDead()) {
                     applyCarrierGlow(carrier);
                     lastKnownLocation = carrier.getLocation();
-                    if (compassManager != null) {
+                    if (compassManager != null && (compassTickCounter % 2 == 0)) {
                         compassManager.giveOrUpdateAllPlayers(CompassEventType.RELIC, lastKnownLocation, carrier.getName());
                     }
                     carrier.sendActionBar(
@@ -487,7 +524,7 @@ public class RelicManager {
             } else {
                 spawnGroundParticles();
                 ensureDroppedEntityValid();
-                if (compassManager != null && lastKnownLocation != null) {
+                if (compassManager != null && lastKnownLocation != null && (compassTickCounter % 4 == 0)) {
                     compassManager.giveOrUpdateAllPlayers(CompassEventType.RELIC, lastKnownLocation, "Relíquia Caída");
                 }
             }
@@ -650,6 +687,26 @@ public class RelicManager {
         }
     }
 
+    private boolean isChunkEntitiesReady(World w, int blockX, int blockZ) {
+        int cx = blockX >> 4;
+        int cz = blockZ >> 4;
+        return w != null && w.isChunkLoaded(cx, cz) && w.getChunkAt(cx, cz).isEntitiesLoaded();
+    }
+
+    public void onChunkEntitiesLoaded(org.bukkit.Chunk chunk) {
+        if (state == RelicState.IDLE || carrierId != null || chunk == null || lastKnownLocation == null) {
+            return;
+        }
+        World w = lastKnownLocation.getWorld();
+        if (w == null || !w.equals(chunk.getWorld())) {
+            return;
+        }
+        if (chunk.getX() == (lastKnownLocation.getBlockX() >> 4)
+                && chunk.getZ() == (lastKnownLocation.getBlockZ() >> 4)) {
+            ensureDroppedEntityValid();
+        }
+    }
+
     private void spawnGroundParticles() {
         if (lastKnownLocation == null || lastKnownLocation.getWorld() == null) {
             return;
@@ -660,7 +717,9 @@ public class RelicManager {
         }
         w.spawnParticle(
                 Particle.END_ROD,
-                lastKnownLocation.clone().add(0, 0.5, 0),
+                lastKnownLocation.getX(),
+                lastKnownLocation.getY() + 0.5,
+                lastKnownLocation.getZ(),
                 6, 0.25, 0.4, 0.25, 0.02
         );
     }
@@ -670,7 +729,7 @@ public class RelicManager {
             return;
         }
         World w = lastKnownLocation.getWorld();
-        if (!w.isChunkLoaded(lastKnownLocation.getBlockX() >> 4, lastKnownLocation.getBlockZ() >> 4)) {
+        if (!isChunkEntitiesReady(w, lastKnownLocation.getBlockX(), lastKnownLocation.getBlockZ())) {
             return;
         }
         if (droppedItemEntityId == null) {
@@ -682,7 +741,13 @@ public class RelicManager {
         if (ent == null || !ent.isValid() || holo == null || !holo.isValid()) {
             dropRelicEntityAt(lastKnownLocation);
         } else {
-            lastKnownLocation = ent.getLocation();
+            Location cur = ent.getLocation();
+            if (cur.getBlockY() <= w.getMinHeight()) {
+                Location rescued = new Location(w, lastKnownLocation.getX(), Math.max(w.getMinHeight() + 5, w.getSpawnLocation().getY()), lastKnownLocation.getZ());
+                dropRelicEntityAt(rescued);
+            } else {
+                lastKnownLocation = cur;
+            }
         }
     }
 

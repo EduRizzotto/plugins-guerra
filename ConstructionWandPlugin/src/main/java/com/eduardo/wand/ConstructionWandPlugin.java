@@ -108,6 +108,10 @@ public class ConstructionWandPlugin extends JavaPlugin implements Listener, Comm
 
     private static final String GUI_TITLE = ChatColor.DARK_GRAY + "⚙ Opções da Varinha";
 
+    private static final Particle.DustOptions IRON_PREVIEW_DUST = new Particle.DustOptions(Color.fromRGB(100, 220, 255), 0.65f);
+    private static final Particle.DustOptions DIAMOND_PREVIEW_DUST = new Particle.DustOptions(Color.fromRGB(230, 110, 255), 0.65f);
+    private static final Particle.DustOptions NETHERITE_PREVIEW_DUST = new Particle.DustOptions(Color.fromRGB(255, 200, 60), 0.65f);
+
     // Cooldown anti-duplo clique
     private final Map<UUID, Long> interactCooldown = new HashMap<>();
 
@@ -827,10 +831,13 @@ public class ConstructionWandPlugin extends JavaPlugin implements Listener, Comm
         List<int[]> offsets = getAllowedPlaneOffsets(clickedFace, lock);
 
         Queue<Block> queue = new ArrayDeque<>();
-        Set<Location> visited = new HashSet<>();
+        Set<Long> visited = new HashSet<>();
 
+        int fx = firstTarget.getX();
+        int fy = firstTarget.getY();
+        int fz = firstTarget.getZ();
         queue.add(firstTarget);
-        visited.add(firstTarget.getLocation());
+        visited.add(packBlockPos(fx, fy, fz));
 
         // Raio máximo (igual ao maxRange = 100 do mod Construction Wand)
         double maxDistSq = maxBlocks > 128 ? 1600.0 : 256.0;
@@ -841,10 +848,16 @@ public class ConstructionWandPlugin extends JavaPlugin implements Listener, Comm
 
             for (int[] off : offsets) {
                 Block nextTarget = currentTarget.getRelative(off[0], off[1], off[2]);
-                Location nextLoc = nextTarget.getLocation();
-                if (visited.contains(nextLoc)) continue;
+                int nx = nextTarget.getX();
+                int ny = nextTarget.getY();
+                int nz = nextTarget.getZ();
+                long packed = packBlockPos(nx, ny, nz);
+                if (visited.contains(packed)) continue;
 
-                if (nextLoc.distanceSquared(firstTarget.getLocation()) > maxDistSq) continue;
+                double dx = nx - fx;
+                double dy = ny - fy;
+                double dz = nz - fz;
+                if ((dx * dx + dy * dy + dz * dz) > maxDistSq) continue;
 
                 Block supportingBlock = nextTarget.getRelative(clickedFace.getOppositeFace());
                 if (!matchesSourceBlock(supportingBlock, sourceMaterial, sourceData, matchOpt)) {
@@ -855,12 +868,16 @@ public class ConstructionWandPlugin extends JavaPlugin implements Listener, Comm
                     continue;
                 }
 
-                visited.add(nextLoc);
+                visited.add(packed);
                 queue.add(nextTarget);
             }
         }
 
         return result;
+    }
+
+    private static long packBlockPos(int x, int y, int z) {
+        return (((long) (x & 0x3FFFFFF)) << 38) | (((long) (z & 0x3FFFFFF)) << 12) | (y & 0xFFFL);
     }
 
     /**
@@ -1140,14 +1157,13 @@ public class ConstructionWandPlugin extends JavaPlugin implements Listener, Comm
                     previewLimit
             );
 
-            Color pColor = switch (tier) {
-                case IRON -> Color.fromRGB(100, 220, 255);
-                case DIAMOND -> Color.fromRGB(230, 110, 255);
-                case NETHERITE -> Color.fromRGB(255, 200, 60);
+            Particle.DustOptions dust = switch (tier) {
+                case IRON -> IRON_PREVIEW_DUST;
+                case DIAMOND -> DIAMOND_PREVIEW_DUST;
+                case NETHERITE -> NETHERITE_PREVIEW_DUST;
             };
-            Particle.DustOptions dust = new Particle.DustOptions(pColor, 0.65f);
             for (Block b : previewBlocks) {
-                player.spawnParticle(Particle.DUST, b.getLocation().add(0.5, 0.5, 0.5), 1, 0.15, 0.15, 0.15, 0, dust);
+                player.spawnParticle(Particle.DUST, b.getX() + 0.5, b.getY() + 0.5, b.getZ() + 0.5, 1, 0.15, 0.15, 0.15, 0, dust);
             }
         }
     }

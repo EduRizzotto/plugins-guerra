@@ -288,9 +288,11 @@ public class HuntManager {
         if (state == HuntState.ACTIVE) {
             secondsLeft--;
 
-            // Reaplica o efeito Luminoso (GLOWING) a cada segundo nas presas online e atualiza as bussolas
+            // Reaplica o efeito Luminoso (GLOWING) a cada segundo nas presas online e atualiza as bussolas a cada 2s
             applyGlowToActivePreys();
-            updateHuntCompasses();
+            if (secondsLeft % 2 == 0) {
+                updateHuntCompasses();
+            }
 
             if (secondsLeft <= 0) {
                 finishHuntWithSurvivors();

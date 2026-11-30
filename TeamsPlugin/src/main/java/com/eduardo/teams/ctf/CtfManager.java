@@ -175,9 +175,13 @@ public class CtfManager {
     private final Map<String, TeamFlag> flagsByTeamKey = new LinkedHashMap<>();
     private final Map<UUID, Integer> playerCompassTargetIndex = new HashMap<>();
     private final Map<UUID, Long> compassActionBarUntil = new HashMap<>();
+    private final Map<NamedTextColor, Particle.DustOptions> baseDustCache = new HashMap<>();
+    private final Map<NamedTextColor, Particle.DustOptions> carrierDustCache = new HashMap<>();
+    private final Map<NamedTextColor, Particle.DustOptions> droppedDustCache = new HashMap<>();
     private boolean active = false;
     private int totalDurationSeconds = DEFAULT_DURATION_SECONDS;
     private int remainingSeconds = 0;
+    private int compassSyncTick = 0;
     private BukkitTask tickTask;
     private BossBar bossBar;
 
@@ -477,12 +481,66 @@ public class CtfManager {
         }
     }
 
+    private boolean isChunkEntitiesReady(World w, int blockX, int blockZ) {
+        int cx = blockX >> 4;
+        int cz = blockZ >> 4;
+        return w != null && w.isChunkLoaded(cx, cz) && w.getChunkAt(cx, cz).isEntitiesLoaded();
+    }
+
+    private Particle.DustOptions getCachedDust(Map<NamedTextColor, Particle.DustOptions> cache, NamedTextColor color, float size) {
+        NamedTextColor safe = color != null ? color : NamedTextColor.GOLD;
+        return cache.computeIfAbsent(safe, c -> new Particle.DustOptions(mapNamedColorToBukkitColor(c), size));
+    }
+
+    public void onChunkEntitiesLoaded(org.bukkit.Chunk chunk) {
+        if (!active || chunk == null || flagsByTeamKey.isEmpty()) {
+            return;
+        }
+        int cx = chunk.getX();
+        int cz = chunk.getZ();
+        World chunkWorld = chunk.getWorld();
+
+        for (TeamFlag flag : flagsByTeamKey.values()) {
+            if (flag.getStatus() == FlagStatus.CAPTURED) {
+                continue;
+            }
+            Team flagTeam = teamManager.getTeamByName(flag.getTeamKey());
+            NamedTextColor teamColor = (flagTeam != null && flagTeam.getColor() != null) ? flagTeam.getColor() : NamedTextColor.GOLD;
+
+            Location bLoc = flag.getFlagBlockLocation();
+            if (bLoc.getWorld() != null && bLoc.getWorld().equals(chunkWorld)
+                    && (bLoc.getBlockX() >> 4) == cx && (bLoc.getBlockZ() >> 4) == cz) {
+                if (flag.getStatus() == FlagStatus.AT_BASE && bLoc.getBlock().getType() != flag.getBannerMaterial()) {
+                    bLoc.getBlock().setType(flag.getBannerMaterial(), false);
+                }
+                Entity holo = flag.hologramEntityId != null ? Bukkit.getEntity(flag.hologramEntityId) : null;
+                if (holo == null || !holo.isValid()) {
+                    spawnOrUpdateBaseHologram(flag, flagTeam);
+                }
+            }
+
+            if (flag.getStatus() == FlagStatus.DROPPED) {
+                Location dLoc = flag.getDroppedLocation();
+                if (dLoc != null && dLoc.getWorld() != null && dLoc.getWorld().equals(chunkWorld)
+                        && (dLoc.getBlockX() >> 4) == cx && (dLoc.getBlockZ() >> 4) == cz) {
+                    Entity itemEntity = flag.getDroppedItemEntityId() != null ? Bukkit.getEntity(flag.getDroppedItemEntityId()) : null;
+                    if (itemEntity == null || !itemEntity.isValid()) {
+                        if (dLoc.getBlockY() > chunkWorld.getMinHeight()) {
+                            spawnDroppedFlagEntity(flag, dLoc, teamColor);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private void tick() {
         if (!active) {
             return;
         }
 
         remainingSeconds--;
+        compassSyncTick++;
 
         // Verifica portadores, aplica partículas/glowing e checa se entraram na própria base
         for (TeamFlag flag : flagsByTeamKey.values()) {
@@ -492,7 +550,7 @@ public class CtfManager {
             if (flag.getStatus() == FlagStatus.AT_BASE) {
                 Location loc = flag.getFlagBlockLocation();
                 World w = loc.getWorld();
-                if (w != null && w.isChunkLoaded(loc.getBlockX() >> 4, loc.getBlockZ() >> 4)) {
+                if (isChunkEntitiesReady(w, loc.getBlockX(), loc.getBlockZ())) {
                     // Garante que o estandarte continue intacto no pedestal
                     if (loc.getBlock().getType() != flag.getBannerMaterial()) {
                         loc.getBlock().setType(flag.getBannerMaterial(), false);
@@ -502,8 +560,8 @@ public class CtfManager {
                     if (holo == null || !holo.isValid()) {
                         spawnOrUpdateBaseHologram(flag, flagTeam);
                     }
-                    Particle.DustOptions dust = new Particle.DustOptions(mapNamedColorToBukkitColor(teamColor), 1.5f);
-                    w.spawnParticle(Particle.DUST, loc.clone().add(0.5, 1.3, 0.5), 10, 0.35, 0.5, 0.35, 0.0, dust);
+                    Particle.DustOptions dust = getCachedDust(baseDustCache, teamColor, 1.5f);
+                    w.spawnParticle(Particle.DUST, loc.getBlockX() + 0.5, loc.getBlockY() + 1.3, loc.getBlockZ() + 0.5, 10, 0.35, 0.5, 0.35, 0.0, dust);
                 }
             } else if (flag.getStatus() == FlagStatus.CARRIED) {
                 Player carrier = flag.getCarrierId() != null ? Bukkit.getPlayer(flag.getCarrierId()) : null;
@@ -511,15 +569,16 @@ public class CtfManager {
                     continue;
                 }
 
+                Location cLoc = carrier.getLocation();
                 // Se por algum motivo já está no raio da base do time dele, captura imediatamente
-                if (checkCarrierReachedBase(carrier, carrier.getLocation())) {
+                if (checkCarrierReachedBase(carrier, cLoc)) {
                     continue;
                 }
 
                 // Aplica Glowing e partículas da cor da bandeira roubada no ladrão
                 carrier.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 45, 0, false, false, true));
-                Particle.DustOptions dust = new Particle.DustOptions(mapNamedColorToBukkitColor(teamColor), 1.8f);
-                carrier.getWorld().spawnParticle(Particle.DUST, carrier.getLocation().add(0, 2.1, 0), 14, 0.3, 0.3, 0.3, 0.0, dust);
+                Particle.DustOptions dust = getCachedDust(carrierDustCache, teamColor, 1.8f);
+                carrier.getWorld().spawnParticle(Particle.DUST, cLoc.getX(), cLoc.getY() + 2.1, cLoc.getZ(), 14, 0.3, 0.3, 0.3, 0.0, dust);
 
                 Team carrierTeam = teamManager.getPlayerTeam(carrier.getUniqueId());
                 TeamBase carrierBase = carrierTeam != null ? baseManager.getBaseByTeam(carrierTeam.getName()) : null;
@@ -543,7 +602,6 @@ public class CtfManager {
 
                     // Avisa membros do time vítima com as coordenadas do ladrão
                     if (flagTeam != null) {
-                        Location cLoc = carrier.getLocation();
                         Component victimAlert = Component.text("⚠ Bandeira do seu time com ", NamedTextColor.RED, TextDecoration.BOLD)
                                 .append(Component.text(carrier.getName(), NamedTextColor.YELLOW, TextDecoration.BOLD))
                                 .append(Component.text(" em X: " + cLoc.getBlockX() + ", Y: " + cLoc.getBlockY() + ", Z: " + cLoc.getBlockZ() + "!", NamedTextColor.WHITE));
@@ -559,29 +617,33 @@ public class CtfManager {
                 Location dLoc = flag.getDroppedLocation();
                 if (dLoc == null || dLoc.getWorld() == null) {
                     returnFlagToBase(flag, "A bandeira caída de " + flag.getTeamName() + " desapareceu e voltou para a base!");
-                } else if (dLoc.getWorld().isChunkLoaded(dLoc.getBlockX() >> 4, dLoc.getBlockZ() >> 4)) {
+                } else if (isChunkEntitiesReady(dLoc.getWorld(), dLoc.getBlockX(), dLoc.getBlockZ())) {
                     Entity itemEntity = flag.getDroppedItemEntityId() != null ? Bukkit.getEntity(flag.getDroppedItemEntityId()) : null;
                     if (itemEntity == null || !itemEntity.isValid()) {
-                        // Se o item sumiu por descarga de chunk, recria na última posição caída assim que o chunk carregar
+                        // Se o item sumiu por descarga de chunk, recria na última posição caída assim que as entidades do chunk carregarem
                         if (dLoc.getBlockY() > dLoc.getWorld().getMinHeight()) {
                             spawnDroppedFlagEntity(flag, dLoc, teamColor);
                         } else {
                             returnFlagToBase(flag, "A bandeira caída de " + flag.getTeamName() + " caiu no void e voltou para a base!");
                         }
-                    } else if (itemEntity.getLocation().getBlockY() < itemEntity.getWorld().getMinHeight()) {
-                        returnFlagToBase(flag, "A bandeira caída de " + flag.getTeamName() + " caiu no void e voltou para a base!");
                     } else {
-                        flag.droppedLocation = itemEntity.getLocation();
-                        itemEntity.customName(Component.text("🚩 Bandeira de " + flag.getTeamName() + " (Pegue e leve p/ Base!)", teamColor, TextDecoration.BOLD));
-                        Particle.DustOptions dust = new Particle.DustOptions(mapNamedColorToBukkitColor(teamColor), 1.6f);
-                        itemEntity.getWorld().spawnParticle(Particle.DUST, itemEntity.getLocation().add(0, 0.6, 0), 10, 0.25, 0.3, 0.25, 0.0, dust);
+                        Location entLoc = itemEntity.getLocation();
+                        if (entLoc.getBlockY() < itemEntity.getWorld().getMinHeight()) {
+                            returnFlagToBase(flag, "A bandeira caída de " + flag.getTeamName() + " caiu no void e voltou para a base!");
+                        } else {
+                            flag.droppedLocation = entLoc;
+                            Particle.DustOptions dust = getCachedDust(droppedDustCache, teamColor, 1.6f);
+                            itemEntity.getWorld().spawnParticle(Particle.DUST, entLoc.getX(), entLoc.getY() + 0.6, entLoc.getZ(), 10, 0.25, 0.3, 0.25, 0.0, dust);
+                        }
                     }
                 }
             }
         }
 
         updateBossBar();
-        updateAllPlayerCompasses();
+        if (compassSyncTick % 2 == 0) {
+            updateAllPlayerCompasses();
+        }
         checkPeriodicAnnouncements();
 
         if (shouldAutoFinishEvent() || remainingSeconds <= 0) {
@@ -930,41 +992,88 @@ public class CtfManager {
     // INTERACAO COM AS BANDEIRAS (ROUBAR, CAPTURAR, CAIR NO CHAO, RECUPERAR)
     // =========================================================================
 
-    public TeamFlag getFlagAtBlock(Location loc) {
-        if (!active || loc == null || loc.getWorld() == null) {
+    public TeamFlag getFlagAtBlock(Block block) {
+        if (!active || block == null) {
             return null;
         }
+        int bx = block.getX();
+        int by = block.getY();
+        int bz = block.getZ();
         for (TeamFlag flag : flagsByTeamKey.values()) {
             Location fLoc = flag.getFlagBlockLocation();
-            if (fLoc.getWorld() != null
-                    && fLoc.getWorld().equals(loc.getWorld())
-                    && fLoc.getBlockX() == loc.getBlockX()
-                    && fLoc.getBlockY() == loc.getBlockY()
-                    && fLoc.getBlockZ() == loc.getBlockZ()) {
+            if (fLoc.getBlockX() == bx && fLoc.getBlockY() == by && fLoc.getBlockZ() == bz
+                    && fLoc.getWorld() != null && fLoc.getWorld().equals(block.getWorld())) {
                 return flag;
             }
         }
         return null;
     }
 
-    public boolean isSupportBlockOfActiveFlag(Location loc) {
+    public TeamFlag getFlagAtBlock(Location loc) {
         if (!active || loc == null || loc.getWorld() == null) {
+            return null;
+        }
+        int bx = loc.getBlockX();
+        int by = loc.getBlockY();
+        int bz = loc.getBlockZ();
+        for (TeamFlag flag : flagsByTeamKey.values()) {
+            Location fLoc = flag.getFlagBlockLocation();
+            if (fLoc.getBlockX() == bx
+                    && fLoc.getBlockY() == by
+                    && fLoc.getBlockZ() == bz
+                    && fLoc.getWorld() != null
+                    && fLoc.getWorld().equals(loc.getWorld())) {
+                return flag;
+            }
+        }
+        return null;
+    }
+
+    public boolean isSupportBlockOfActiveFlag(Block block) {
+        if (!active || block == null) {
             return false;
         }
+        int bx = block.getX();
+        int by = block.getY();
+        int bz = block.getZ();
         for (TeamFlag flag : flagsByTeamKey.values()) {
             if (flag.getStatus() == FlagStatus.CAPTURED) {
                 continue;
             }
             Location sLoc = flag.getSupportBlockLocation();
-            if (sLoc.getWorld() != null
-                    && sLoc.getWorld().equals(loc.getWorld())
-                    && sLoc.getBlockX() == loc.getBlockX()
-                    && sLoc.getBlockY() == loc.getBlockY()
-                    && sLoc.getBlockZ() == loc.getBlockZ()) {
+            if (sLoc.getBlockX() == bx && sLoc.getBlockY() == by && sLoc.getBlockZ() == bz
+                    && sLoc.getWorld() != null && sLoc.getWorld().equals(block.getWorld())) {
                 return true;
             }
         }
         return false;
+    }
+
+    public boolean isSupportBlockOfActiveFlag(Location loc) {
+        if (!active || loc == null || loc.getWorld() == null) {
+            return false;
+        }
+        int bx = loc.getBlockX();
+        int by = loc.getBlockY();
+        int bz = loc.getBlockZ();
+        for (TeamFlag flag : flagsByTeamKey.values()) {
+            if (flag.getStatus() == FlagStatus.CAPTURED) {
+                continue;
+            }
+            Location sLoc = flag.getSupportBlockLocation();
+            if (sLoc.getBlockX() == bx
+                    && sLoc.getBlockY() == by
+                    && sLoc.getBlockZ() == bz
+                    && sLoc.getWorld() != null
+                    && sLoc.getWorld().equals(loc.getWorld())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public boolean isProtectedFlagOrSupportBlock(Block block) {
+        return getFlagAtBlock(block) != null || isSupportBlockOfActiveFlag(block);
     }
 
     public boolean isProtectedFlagOrSupportBlock(Location loc) {
@@ -1267,6 +1376,7 @@ public class CtfManager {
         dropped.setInvulnerable(true);
         dropped.setGlowing(true);
         dropped.setUnlimitedLifetime(true);
+        dropped.setPersistent(false);
         dropped.setPickupDelay(15);
         dropped.customName(Component.text("🚩 Bandeira de " + flag.getTeamName() + " (Pegue e leve p/ Base!)", victimColor, TextDecoration.BOLD));
         dropped.setCustomNameVisible(true);
