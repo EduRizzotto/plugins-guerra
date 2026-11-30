@@ -126,6 +126,19 @@ public class KothManager {
         return active;
     }
 
+    public boolean isProtectedTowerBlock(Block block) {
+        if (!active || block == null || baseCenter == null) {
+            return false;
+        }
+        int dx = Math.abs(block.getX() - baseCenter.getBlockX());
+        int dz = Math.abs(block.getZ() - baseCenter.getBlockZ());
+        int dy = block.getY() - baseCenter.getBlockY();
+        if (dx > TOWER_RADIUS || dz > TOWER_RADIUS || dy < -1 || dy > TOWER_TOP_OFFSET_Y + 5) {
+            return false;
+        }
+        return block.getWorld().equals(baseCenter.getWorld());
+    }
+
     public boolean isProtectedTowerBlock(Location loc) {
         return active && loc != null && protectedRegionBlocks.contains(loc.toBlockLocation());
     }
@@ -413,6 +426,7 @@ public class KothManager {
         }
         Location holoLoc = topCaptureCenter.clone().add(0, 2.6, 0);
         TextDisplay td = topCaptureCenter.getWorld().spawn(holoLoc, TextDisplay.class, display -> {
+            display.setPersistent(false);
             display.setBillboard(Display.Billboard.CENTER);
             display.setSeeThrough(true);
             display.setShadowed(true);
@@ -457,8 +471,16 @@ public class KothManager {
         }
 
         World world = topCaptureCenter.getWorld();
-        if (world != null && world.isChunkLoaded(topCaptureCenter.getBlockX() >> 4, topCaptureCenter.getBlockZ() >> 4)) {
+        int tcx = topCaptureCenter.getBlockX() >> 4;
+        int tcz = topCaptureCenter.getBlockZ() >> 4;
+        if (world != null && world.isChunkLoaded(tcx, tcz)) {
             world.spawnParticle(Particle.END_ROD, topCaptureCenter.getX(), topCaptureCenter.getY() + 0.5, topCaptureCenter.getZ(), 8, 2.5, 0.4, 2.5, 0.02);
+            if (world.getChunkAt(tcx, tcz).isEntitiesLoaded()) {
+                Entity holo = hologramId != null ? Bukkit.getEntity(hologramId) : null;
+                if (holo == null || !holo.isValid()) {
+                    spawnTopHologram();
+                }
+            }
         }
 
         if (compassManager != null && (secondsRemaining % 5 == 0)) {

@@ -142,7 +142,13 @@ public class NetherStormManager {
      * permitindo que jogadores construam/quebrem livremente durante o evento e restaurando o mapa no final.
      */
     public void recordOriginalBlockBeforePlayerEdit(Block block) {
-        if (!active || block == null || baseCenter == null) {
+        if (block != null) {
+            recordOriginalBlockDataBeforePlayerEdit(block, block.getBlockData());
+        }
+    }
+
+    public void recordOriginalBlockDataBeforePlayerEdit(Block block, BlockData originalData) {
+        if (!active || block == null || originalData == null || baseCenter == null) {
             return;
         }
         if (!block.getWorld().equals(baseCenter.getWorld())) {
@@ -153,7 +159,7 @@ public class NetherStormManager {
         if (dx <= RAVINE_HALF_LENGTH + 20 && dz <= RAVINE_HALF_LENGTH + 20) {
             Location loc = block.getLocation();
             if (!originalBlocks.containsKey(loc)) {
-                originalBlocks.put(loc, block.getBlockData().clone());
+                originalBlocks.put(loc, originalData.clone());
             }
         }
     }

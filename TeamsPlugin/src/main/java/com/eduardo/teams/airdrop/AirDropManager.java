@@ -313,18 +313,21 @@ public class AirDropManager {
             }
 
             boolean chunkLoaded = world.isChunkLoaded(loc.getBlockX() >> 4, loc.getBlockZ() >> 4);
+            boolean entitiesLoaded = chunkLoaded && world.getChunkAt(loc.getBlockX() >> 4, loc.getBlockZ() >> 4).isEntitiesLoaded();
             if (chunkLoaded && loc.getBlock().getType() != Material.CHEST) {
                 removeAirDrop(drop, false);
                 continue;
             }
 
-            Location particleLoc = loc.clone().add(0.5, 1.1, 0.5);
+            double px = loc.getBlockX() + 0.5;
+            double py = loc.getBlockY() + 1.1;
+            double pz = loc.getBlockZ() + 0.5;
 
             if (!drop.isUnlocked()) {
                 drop.decrementUnlockTimer();
                 if (chunkLoaded) {
-                    world.spawnParticle(Particle.FLAME, particleLoc, 6, 0.3, 0.3, 0.3, 0.02);
-                    world.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, particleLoc.clone().add(0, 0.5, 0), 2, 0.15, 0.4, 0.15, 0.01);
+                    world.spawnParticle(Particle.FLAME, px, py, pz, 6, 0.3, 0.3, 0.3, 0.02);
+                    world.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, px, py + 0.5, pz, 2, 0.15, 0.4, 0.15, 0.01);
                 }
 
                 if (drop.getSecondsUntilUnlock() <= 0) {
@@ -332,7 +335,9 @@ public class AirDropManager {
                     if (chunkLoaded) {
                         world.playSound(loc, Sound.BLOCK_BEACON_POWER_SELECT, SoundCategory.BLOCKS, 3.0f, 1.2f);
                         world.playSound(loc, Sound.ENTITY_PLAYER_LEVELUP, SoundCategory.BLOCKS, 2.0f, 1.0f);
-                        world.spawnParticle(Particle.TOTEM_OF_UNDYING, particleLoc, 30, 0.5, 0.6, 0.5, 0.15);
+                        world.spawnParticle(Particle.TOTEM_OF_UNDYING, px, py, pz, 30, 0.5, 0.6, 0.5, 0.15);
+                    }
+                    if (entitiesLoaded) {
                         updateHologram(drop);
                     }
                     broadcastDropUnlocked(loc);
@@ -347,13 +352,15 @@ public class AirDropManager {
                                                 .decoration(TextDecoration.BOLD, false))
                         );
                     }
-                    if (chunkLoaded) {
+                    if (entitiesLoaded) {
                         updateHologram(drop);
                     }
                 }
             } else {
                 if (chunkLoaded) {
-                    world.spawnParticle(Particle.HAPPY_VILLAGER, particleLoc, 4, 0.35, 0.35, 0.35, 0.02);
+                    world.spawnParticle(Particle.HAPPY_VILLAGER, px, py, pz, 4, 0.35, 0.35, 0.35, 0.02);
+                }
+                if (entitiesLoaded) {
                     updateHologramIfMissing(drop);
                 }
                 drop.decrementDespawnTimer();
@@ -420,6 +427,7 @@ public class AirDropManager {
         }
         Location holoLoc = blockLoc.clone().add(0.5, 1.45, 0.5);
         TextDisplay display = world.spawn(holoLoc, TextDisplay.class, td -> {
+            td.setPersistent(false);
             td.setBillboard(Display.Billboard.CENTER);
             td.setSeeThrough(true);
             td.setShadowed(true);

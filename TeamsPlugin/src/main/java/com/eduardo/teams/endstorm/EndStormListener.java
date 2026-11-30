@@ -97,9 +97,16 @@ public class EndStormListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onBlockPlaceRecordOriginal(BlockPlaceEvent event) {
-        if (stormManager.isActive()) {
-            stormManager.recordOriginalBlockBeforePlayerEdit(event.getBlock());
+        if (!stormManager.isActive()) {
+            return;
         }
+        if (event instanceof org.bukkit.event.block.BlockMultiPlaceEvent multi) {
+            for (org.bukkit.block.BlockState state : multi.getReplacedBlockStates()) {
+                stormManager.recordOriginalBlockDataBeforePlayerEdit(state.getBlock(), state.getBlockData());
+            }
+            return;
+        }
+        stormManager.recordOriginalBlockDataBeforePlayerEdit(event.getBlock(), event.getBlockReplacedState().getBlockData());
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
