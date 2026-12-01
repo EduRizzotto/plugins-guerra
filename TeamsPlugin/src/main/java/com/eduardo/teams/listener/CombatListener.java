@@ -3,38 +3,70 @@ package com.eduardo.teams.listener;
 import com.eduardo.teams.TeamsPlugin;
 import com.eduardo.teams.manager.TeamManager;
 import com.eduardo.teams.model.Team;
+import com.eduardo.teams.pvp.PvpManager;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.OfflinePlayer;
+import org.bukkit.entity.AreaEffectCloud;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
+import org.bukkit.entity.TNTPrimed;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityCombustByEntityEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.entity.PotionSplashEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
+import org.bukkit.projectiles.ProjectileSource;
 import org.bukkit.scheduler.BukkitTask;
 
+import java.util.Set;
 import java.util.UUID;
 
 /**
- * Impede fogo amigo entre membros do mesmo time, contabiliza Kills/Mortes/Pontos em PvP
- * e aplica sistema Anti-Combat Log (15 segundos: desconectar em combate mata o jogador automaticamente).
+ * Impede fogo amigo entre membros do mesmo time, bloqueia PvP global quando /pvp off esta ativo,
+ * contabiliza Kills/Mortes/Pontos em PvP e aplica sistema Anti-Combat Log (15 segundos).
  */
 public class CombatListener implements Listener {
 
+    private static final Set<PotionEffectType> NEGATIVE_POTION_EFFECTS = Set.of(
+            PotionEffectType.INSTANT_DAMAGE,
+            PotionEffectType.POISON,
+            PotionEffectType.WITHER,
+            PotionEffectType.SLOWNESS,
+            PotionEffectType.WEAKNESS,
+            PotionEffectType.BLINDNESS,
+            PotionEffectType.HUNGER,
+            PotionEffectType.MINING_FATIGUE,
+            PotionEffectType.LEVITATION,
+            PotionEffectType.DARKNESS,
+            PotionEffectType.OOZING,
+            PotionEffectType.WEAVING,
+            PotionEffectType.WIND_CHARGED,
+            PotionEffectType.INFESTED
+    );
+
     private final TeamManager teamManager;
+    private PvpManager pvpManager;
     private BukkitTask combatActionBarTask;
     private boolean shuttingDown = false;
 
     public CombatListener(TeamsPlugin plugin, TeamManager teamManager) {
         this.teamManager = teamManager;
         this.combatActionBarTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tickCombatActionBars, 20L, 20L);
+    }
+
+    public void setPvpManager(PvpManager pvpManager) {
+        this.pvpManager = pvpManager;
     }
 
     public void shutdown() {
@@ -73,11 +105,59 @@ public class CombatListener implements Listener {
             return;
         }
 
+        if (pvpManager != null && !pvpManager.isPvpEnabled()) {
+            event.setCancelled(true);
+            attacker.sendActionBar(
+                    Component.text("🛡 O PvP está DESATIVADO no servidor no momento!", NamedTextColor.RED)
+            );
+            return;
+        }
+
         if (teamManager.isSameTeam(attacker.getUniqueId(), victim.getUniqueId())) {
             event.setCancelled(true);
             attacker.sendActionBar(
                     Component.text("Voce nao pode atacar membros do seu proprio time!", NamedTextColor.RED)
             );
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onPotionSplash(PotionSplashEvent event) {
+        if (pvpManager == null || pvpManager.isPvpEnabled()) {
+            return;
+        }
+        ProjectileSource source = event.getPotion().getShooter();
+        if (!(source instanceof Player thrower)) {
+            return;
+        }
+        boolean hasNegativeEffect = false;
+        for (PotionEffect effect : event.getPotion().getEffects()) {
+            if (NEGATIVE_POTION_EFFECTS.contains(effect.getType())) {
+                hasNegativeEffect = true;
+                break;
+            }
+        }
+        if (!hasNegativeEffect) {
+            return;
+        }
+        for (LivingEntity affected : event.getAffectedEntities()) {
+            if (affected instanceof Player victim && !victim.equals(thrower)) {
+                event.setIntensity(victim, 0.0);
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onEntityCombustByEntity(EntityCombustByEntityEvent event) {
+        if (pvpManager == null || pvpManager.isPvpEnabled()) {
+            return;
+        }
+        if (!(event.getEntity() instanceof Player victim)) {
+            return;
+        }
+        Player attacker = resolveAttacker(event.getCombuster());
+        if (attacker != null && !attacker.equals(victim)) {
+            event.setCancelled(true);
         }
     }
 
@@ -184,6 +264,12 @@ public class CombatListener implements Listener {
         }
         if (damager instanceof Projectile projectile && projectile.getShooter() instanceof Player shooter) {
             return shooter;
+        }
+        if (damager instanceof TNTPrimed tnt && tnt.getSource() instanceof Player source) {
+            return source;
+        }
+        if (damager instanceof AreaEffectCloud cloud && cloud.getSource() instanceof Player source) {
+            return source;
         }
         return null;
     }

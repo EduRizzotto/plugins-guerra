@@ -93,6 +93,9 @@ commands:
     description: Inicia ou controla a Grande Final Battle Royale com barreira de borda (-2000 a 2000 -> 1000 -> 500 -> 100 -> 20) valendo +500 pontos (apenas OP/admin).
     aliases: [br, finalguerra, royale]
     usage: /battleroyale [iniciar|aqui|diminuir|fase|borda|status|finalizar|parar]
+  pvp:
+    description: Liga ou desliga o PvP global do servidor (apenas OP/admin).
+    usage: /pvp <on|off|status>
 permissions:
   teams.admin:
     description: Permite pegar e gerenciar as molduras de placar do servidor.

@@ -52,6 +52,8 @@ import com.eduardo.teams.listener.CombatListener;
 import com.eduardo.teams.listener.GuiListener;
 import com.eduardo.teams.listener.PlayerChatAndJoinListener;
 import com.eduardo.teams.manager.TeamManager;
+import com.eduardo.teams.pvp.PvpCommand;
+import com.eduardo.teams.pvp.PvpManager;
 import com.eduardo.teams.quest.QuestCommand;
 import com.eduardo.teams.quest.QuestGui;
 import com.eduardo.teams.quest.QuestListener;
@@ -93,6 +95,7 @@ public final class TeamsPlugin extends JavaPlugin {
     private EndStormManager endStormManager;
     private NetherStormManager netherStormManager;
     private BattleRoyaleManager battleRoyaleManager;
+    private PvpManager pvpManager;
     private CombatListener combatListener;
 
     @Override
@@ -171,6 +174,9 @@ public final class TeamsPlugin extends JavaPlugin {
         this.battleRoyaleManager.setCompassManager(this.compassManager);
         this.battleRoyaleManager.setHuntManager(this.huntManager);
         BattleRoyaleCommand battleRoyaleCommand = new BattleRoyaleCommand(this.battleRoyaleManager);
+
+        this.pvpManager = new PvpManager(this);
+        PvpCommand pvpCommand = new PvpCommand(this.pvpManager);
 
         PluginCommand cmd = getCommand("team");
         if (cmd != null) {
@@ -314,6 +320,12 @@ public final class TeamsPlugin extends JavaPlugin {
             brCmd.setTabCompleter(battleRoyaleCommand);
         }
 
+        PluginCommand pvpCmd = getCommand("pvp");
+        if (pvpCmd != null) {
+            pvpCmd.setExecutor(pvpCommand);
+            pvpCmd.setTabCompleter(pvpCommand);
+        }
+
         TrackerHornListener hornListener = new TrackerHornListener(this.trackerHornManager, this.teamManager);
         hornListener.setQuestManager(this.questManager);
 
@@ -321,6 +333,7 @@ public final class TeamsPlugin extends JavaPlugin {
         airDropListener.setQuestManager(this.questManager);
 
         this.combatListener = new CombatListener(this, this.teamManager);
+        this.combatListener.setPvpManager(this.pvpManager);
 
         PluginManager pm = Bukkit.getPluginManager();
         pm.registerEvents(new GuiListener(this.teamManager, teamGui, teamCommand), this);
@@ -432,6 +445,9 @@ public final class TeamsPlugin extends JavaPlugin {
         }
         if (this.baseManager != null) {
             this.baseManager.saveBases();
+        }
+        if (this.pvpManager != null) {
+            this.pvpManager.saveState();
         }
         getLogger().info("TeamsPlugin desativado e dados salvos.");
     }
