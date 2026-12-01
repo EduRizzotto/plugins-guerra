@@ -77,7 +77,7 @@ public class NetherStormManager {
     public static final int RAVINE_HALF_LENGTH = 100;
     public static final int RAVINE_MAX_DEPTH = 11;
     public static final int MIN_SPAWN_RADIUS = 200;
-    public static final int MAX_SPAWN_RADIUS = 750;
+    public static final int MAX_SPAWN_RADIUS = 1000;
     private static final int MAX_ACTIVE_GUARDIANS = 36;
     private static final long CRYSTAL_HIT_COOLDOWN_MS = 350L;
 

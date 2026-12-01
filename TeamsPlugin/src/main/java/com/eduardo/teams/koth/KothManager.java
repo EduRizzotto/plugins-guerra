@@ -59,7 +59,7 @@ public class KothManager {
     public static final int TOWER_RADIUS = 6; // 13x13 largura (-6..+6)
     public static final int TOWER_TOP_OFFSET_Y = 12; // Altura do piso do topo
     public static final int MIN_SPAWN_RADIUS = 150;
-    public static final int MAX_SPAWN_RADIUS = 700;
+    public static final int MAX_SPAWN_RADIUS = 1000;
 
     private final TeamsPlugin plugin;
     private final TeamManager teamManager;

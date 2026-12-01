@@ -59,7 +59,7 @@ public class RelicManager {
     public static final int PING_INTERVAL_SECONDS = 120; // Ping no chat a cada 2 minutos (a bussola aponta 100% do tempo)
     public static final int WAITING_PICKUP_TIMEOUT_SECONDS = 15 * 60; // 15 min se ninguem pegar do chao inicial
     public static final int MIN_RADIUS = 150;
-    public static final int MAX_RADIUS = 700;
+    public static final int MAX_RADIUS = 1000;
 
     private final TeamsPlugin plugin;
     private final TeamManager teamManager;

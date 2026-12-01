@@ -50,7 +50,7 @@ public class AirDropManager {
     public static final int UNLOCK_DURATION_SECONDS = 120; // 2 minutos trancado
     public static final int DESPAWN_AFTER_UNLOCK_SECONDS = 900; // 15 minutos apos destrancar
     public static final int MIN_RADIUS = 150;
-    public static final int MAX_RADIUS = 800;
+    public static final int MAX_RADIUS = 1000;
 
     public static class ActiveAirDrop {
         private final Location blockLocation;
