@@ -45,7 +45,7 @@ public class BattleRoyaleCommand implements CommandExecutor, TabCompleter {
 
         if (args.length == 0) {
             if (!brManager.isActive()) {
-                brManager.startEvent(null, 0.0, 0.0, sender);
+                brManager.startEventAtWorldSpawn(sender);
             } else {
                 sendStatus(sender);
             }
@@ -54,7 +54,7 @@ public class BattleRoyaleCommand implements CommandExecutor, TabCompleter {
 
         String sub = args[0].toLowerCase(Locale.ROOT);
         switch (sub) {
-            case "iniciar", "start", "agora" -> brManager.startEvent(null, 0.0, 0.0, sender);
+            case "iniciar", "start", "agora" -> brManager.startEventAtWorldSpawn(sender);
 
             case "aqui", "here" -> {
                 if (!(sender instanceof Player p)) {
@@ -160,7 +160,7 @@ public class BattleRoyaleCommand implements CommandExecutor, TabCompleter {
     private void sendUsage(CommandSender sender) {
         sender.sendMessage(Component.text("=== ⚔ Comandos do Battle Royale ===", NamedTextColor.GOLD, TextDecoration.BOLD));
         sender.sendMessage(Component.text(" • /battleroyale iniciar", NamedTextColor.YELLOW)
-                .append(Component.text(" - Inicia de -2000 até +2000 (centro 0, 0)", NamedTextColor.GRAY)));
+                .append(Component.text(" - Inicia de -2000 até +2000 centrado no Spawn do Mundo", NamedTextColor.GRAY)));
         sender.sendMessage(Component.text(" • /battleroyale aqui", NamedTextColor.YELLOW)
                 .append(Component.text(" - Inicia centrado na sua posição atual", NamedTextColor.GRAY)));
         sender.sendMessage(Component.text(" • /battleroyale diminuir [seg]", NamedTextColor.GREEN)

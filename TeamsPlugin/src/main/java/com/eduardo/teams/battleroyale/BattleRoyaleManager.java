@@ -220,6 +220,21 @@ public class BattleRoyaleManager {
     }
 
     /**
+     * Inicia o Battle Royale centrado no Spawn do Mundo (world.getSpawnLocation()).
+     */
+    public boolean startEventAtWorldSpawn(CommandSender initiator) {
+        World overworld = getDefaultOverworld();
+        if (overworld == null) {
+            if (initiator != null) {
+                initiator.sendMessage(Component.text("Não foi possível localizar o mundo principal para iniciar o Battle Royale.", NamedTextColor.RED));
+            }
+            return false;
+        }
+        Location spawn = overworld.getSpawnLocation();
+        return startEvent(overworld, spawn.getBlockX(), spawn.getBlockZ(), initiator);
+    }
+
+    /**
      * Inicia o Battle Royale centrado em (cX, cZ) no mundo Overworld, com borda inicial -2000 ate +2000.
      */
     public boolean startEvent(World world, double cX, double cZ, CommandSender initiator) {
