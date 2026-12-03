@@ -2,6 +2,7 @@ package com.eduardo.teams.ctf;
 
 import com.eduardo.teams.ctf.CtfManager.FlagStatus;
 import com.eduardo.teams.ctf.CtfManager.TeamFlag;
+import com.eduardo.teams.util.EventItemProtectionUtil;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Location;
@@ -23,17 +24,23 @@ import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.entity.EntityToggleGlideEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.InventoryMoveItemEvent;
+import org.bukkit.event.inventory.InventoryPickupItemEvent;
 import org.bukkit.event.inventory.InventoryType;
+import org.bukkit.event.inventory.PrepareItemCraftEvent;
+import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.player.PlayerPortalEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.world.EntitiesLoadEvent;
 import org.bukkit.inventory.EquipmentSlot;
@@ -78,18 +85,28 @@ public class CtfListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH)
     public void onInteractFlagBlock(PlayerInteractEvent event) {
+        Player player = event.getPlayer();
+        ItemStack handItem = event.getItem();
+
+        // Impede inserir a bandeira CTF em Vasos Decorados (mesmo fora de eventos ou durante)
+        if (event.getAction() == Action.RIGHT_CLICK_BLOCK
+                && EventItemProtectionUtil.isDirectInsertBlock(event.getClickedBlock())
+                && EventItemProtectionUtil.matchesOrContainedInBundle(handItem, ctfManager::isCtfFlagItem)) {
+            event.setCancelled(true);
+            player.sendActionBar(Component.text("🚩 A bandeira não pode ser guardada em Vasos Decorados!", NamedTextColor.RED));
+            return;
+        }
+
         if (!ctfManager.isActive()) {
             return;
         }
 
-        // Bloqueia Ender Pearl / Chorus Fruit para quem esta carregando bandeira
-        Player player = event.getPlayer();
-        ItemStack handItem = event.getItem();
+        // Bloqueia Ender Pearl, Chorus Fruit e Foguetes de Elytra para quem esta carregando bandeira
         if (handItem != null && ctfManager.isCarryingFlag(player.getUniqueId())) {
             Material mat = handItem.getType();
-            if (mat == Material.ENDER_PEARL || mat == Material.CHORUS_FRUIT) {
+            if (mat == Material.ENDER_PEARL || mat == Material.CHORUS_FRUIT || mat == Material.FIREWORK_ROCKET) {
                 event.setCancelled(true);
-                player.sendMessage(Component.text("🚩 Você não pode usar Ender Pearl ou Chorus Fruit enquanto carrega uma bandeira! Corra até a sua base!", NamedTextColor.RED));
+                player.sendMessage(Component.text("🚩 Você não pode usar Ender Pearl, Chorus Fruit ou Foguetes enquanto carrega uma bandeira! Corra até a sua base!", NamedTextColor.RED));
                 return;
             }
         }
@@ -232,10 +249,45 @@ public class CtfListener implements Listener {
         PlayerTeleportEvent.TeleportCause cause = event.getCause();
         if (cause == PlayerTeleportEvent.TeleportCause.ENDER_PEARL
                 || cause == PlayerTeleportEvent.TeleportCause.CHORUS_FRUIT
+                || cause == PlayerTeleportEvent.TeleportCause.NETHER_PORTAL
+                || cause == PlayerTeleportEvent.TeleportCause.END_PORTAL
+                || cause == PlayerTeleportEvent.TeleportCause.END_GATEWAY
                 || cause == PlayerTeleportEvent.TeleportCause.COMMAND
                 || cause == PlayerTeleportEvent.TeleportCause.PLUGIN) {
             event.setCancelled(true);
-            player.sendMessage(Component.text("🚩 Você não pode se teleportar enquanto carrega uma bandeira inimiga! Vá correndo até sua base!", NamedTextColor.RED));
+            player.sendMessage(Component.text("🚩 Você não pode se teleportar ou usar portais enquanto carrega uma bandeira inimiga! Vá correndo até sua base!", NamedTextColor.RED));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onCarrierPortal(PlayerPortalEvent event) {
+        if (!ctfManager.isActive()) {
+            return;
+        }
+        Player player = event.getPlayer();
+        if (ctfManager.isCarryingFlag(player.getUniqueId())) {
+            event.setCancelled(true);
+            player.sendMessage(Component.text("🚩 Você não pode usar portais do Nether/End enquanto carrega uma bandeira!", NamedTextColor.RED));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onCarrierToggleGlide(EntityToggleGlideEvent event) {
+        if (!ctfManager.isActive() || !event.isGliding()) {
+            return;
+        }
+        if (event.getEntity() instanceof Player player && ctfManager.isCarryingFlag(player.getUniqueId())) {
+            event.setCancelled(true);
+            player.sendActionBar(Component.text("🚩 Você não pode voar de Elytra enquanto carrega uma bandeira!", NamedTextColor.RED));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onArmorStandManipulateWithFlag(PlayerArmorStandManipulateEvent event) {
+        if (EventItemProtectionUtil.matchesOrContainedInBundle(event.getPlayerItem(), ctfManager::isCtfFlagItem)
+                || EventItemProtectionUtil.matchesOrContainedInBundle(event.getArmorStandItem(), ctfManager::isCtfFlagItem)) {
+            event.setCancelled(true);
+            event.getPlayer().sendActionBar(Component.text("🚩 A bandeira não pode ser colocada em Suportes de Armadura!", NamedTextColor.RED));
         }
     }
 
@@ -245,9 +297,28 @@ public class CtfListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPlayerDropFlag(PlayerDropItemEvent event) {
-        if (ctfManager.isCtfFlagItem(event.getItemDrop().getItemStack())) {
+        if (EventItemProtectionUtil.matchesOrContainedInBundle(event.getItemDrop().getItemStack(), ctfManager::isCtfFlagItem)) {
             event.setCancelled(true);
             event.getPlayer().sendMessage(Component.text("🚩 Você não pode largar a bandeira! Entre no raio da sua base para ganhar +100 pontos!", NamedTextColor.RED));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSwapHandWithFlag(PlayerSwapHandItemsEvent event) {
+        if (EventItemProtectionUtil.matchesOrContainedInBundle(event.getMainHandItem(), ctfManager::isCtfFlagItem)
+                || EventItemProtectionUtil.matchesOrContainedInBundle(event.getOffHandItem(), ctfManager::isCtfFlagItem)) {
+            event.setCancelled(true);
+            event.getPlayer().sendActionBar(Component.text("🚩 Você não pode trocar a bandeira de mão com a tecla F!", NamedTextColor.RED));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onPrepareCraftWithFlag(PrepareItemCraftEvent event) {
+        for (ItemStack item : event.getInventory().getMatrix()) {
+            if (EventItemProtectionUtil.matchesOrContainedInBundle(item, ctfManager::isCtfFlagItem)) {
+                event.getInventory().setResult(null);
+                return;
+            }
         }
     }
 
@@ -256,13 +327,24 @@ public class CtfListener implements Listener {
         if (!(event.getWhoClicked() instanceof Player player)) {
             return;
         }
+        if (EventItemProtectionUtil.isOffhandSwapInvolvingEventItem(event, ctfManager::isCtfFlagItem)) {
+            event.setCancelled(true);
+            player.sendActionBar(Component.text("🚩 Você não pode mover a bandeira com a tecla F!", NamedTextColor.RED));
+            return;
+        }
+        if (EventItemProtectionUtil.isBundleInteractionWithEventItem(event, ctfManager::isCtfFlagItem)) {
+            event.setCancelled(true);
+            player.sendActionBar(Component.text("🚩 A bandeira não pode ser colocada em Trouxas (Bundles)!", NamedTextColor.RED));
+            return;
+        }
+
         ItemStack current = event.getCurrentItem();
         ItemStack cursor = event.getCursor();
         ItemStack hotbar = (event.getHotbarButton() >= 0) ? player.getInventory().getItem(event.getHotbarButton()) : null;
 
-        boolean involvesFlag = ctfManager.isCtfFlagItem(current)
-                || ctfManager.isCtfFlagItem(cursor)
-                || ctfManager.isCtfFlagItem(hotbar);
+        boolean involvesFlag = EventItemProtectionUtil.matchesOrContainedInBundle(current, ctfManager::isCtfFlagItem)
+                || EventItemProtectionUtil.matchesOrContainedInBundle(cursor, ctfManager::isCtfFlagItem)
+                || EventItemProtectionUtil.matchesOrContainedInBundle(hotbar, ctfManager::isCtfFlagItem);
         if (!involvesFlag) {
             return;
         }
@@ -276,7 +358,7 @@ public class CtfListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onInventoryDrag(InventoryDragEvent event) {
-        if (ctfManager.isCtfFlagItem(event.getOldCursor())) {
+        if (EventItemProtectionUtil.matchesOrContainedInBundle(event.getOldCursor(), ctfManager::isCtfFlagItem)) {
             Inventory topInv = event.getView().getTopInventory();
             if (topInv.getType() != InventoryType.CRAFTING && topInv.getType() != InventoryType.CREATIVE) {
                 event.setCancelled(true);
@@ -286,7 +368,14 @@ public class CtfListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onInventoryMoveItem(InventoryMoveItemEvent event) {
-        if (ctfManager.isCtfFlagItem(event.getItem())) {
+        if (EventItemProtectionUtil.matchesOrContainedInBundle(event.getItem(), ctfManager::isCtfFlagItem)) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onHopperPickupFlag(InventoryPickupItemEvent event) {
+        if (EventItemProtectionUtil.matchesOrContainedInBundle(event.getItem().getItemStack(), ctfManager::isCtfFlagItem)) {
             event.setCancelled(true);
         }
     }
@@ -296,7 +385,8 @@ public class CtfListener implements Listener {
         Player player = event.getPlayer();
         ItemStack main = player.getInventory().getItemInMainHand();
         ItemStack off = player.getInventory().getItemInOffHand();
-        if (ctfManager.isCtfFlagItem(main) || ctfManager.isCtfFlagItem(off)) {
+        if (EventItemProtectionUtil.matchesOrContainedInBundle(main, ctfManager::isCtfFlagItem)
+                || EventItemProtectionUtil.matchesOrContainedInBundle(off, ctfManager::isCtfFlagItem)) {
             event.setCancelled(true);
         }
     }
@@ -305,6 +395,11 @@ public class CtfListener implements Listener {
     public void onPickupDroppedFlag(EntityPickupItemEvent event) {
         Item itemEntity = event.getItem();
         ItemStack stack = itemEntity.getItemStack();
+        if (EventItemProtectionUtil.isBundle(stack)
+                && EventItemProtectionUtil.stripMatchingFromBundleStack(stack, ctfManager::isCtfFlagItem)) {
+            itemEntity.setItemStack(stack);
+            return;
+        }
         if (!ctfManager.isCtfFlagItem(stack)) {
             return;
         }
@@ -315,13 +410,17 @@ public class CtfListener implements Listener {
         }
 
         String flagTeamKey = ctfManager.getFlagTeamKeyFromItem(stack);
+        if (!ctfManager.isActiveDroppedFlagEntity(itemEntity.getUniqueId(), flagTeamKey)) {
+            itemEntity.remove();
+            return;
+        }
         ctfManager.handlePickupDroppedFlag(player, itemEntity, flagTeamKey);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onCarrierDeath(PlayerDeathEvent event) {
         Player dead = event.getEntity();
-        event.getDrops().removeIf(ctfManager::isCtfFlagItem);
+        EventItemProtectionUtil.stripMatchingFromDrops(event.getDrops(), ctfManager::isCtfFlagItem);
         if (ctfManager.isCarryingFlag(dead.getUniqueId())) {
             ctfManager.handleCarrierLostFlag(dead, dead.getLocation());
         }

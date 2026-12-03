@@ -96,6 +96,10 @@ commands:
   pvp:
     description: Liga ou desliga o PvP global do servidor (apenas OP/admin).
     usage: /pvp <on|off|status>
+  rank:
+    description: Mostra no chat o ranking de times/clas ou de jogadores PvP.
+    aliases: [top]
+    usage: /rank <times|jogadores>
 permissions:
   teams.admin:
     description: Permite pegar e gerenciar as molduras de placar do servidor.

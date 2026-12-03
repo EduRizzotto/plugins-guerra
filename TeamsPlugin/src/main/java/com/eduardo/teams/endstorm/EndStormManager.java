@@ -36,6 +36,8 @@ import org.bukkit.entity.Shulker;
 import org.bukkit.entity.TextDisplay;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 
@@ -1110,20 +1112,25 @@ public class EndStormManager {
         }
 
         if (restoreTerrain || !originalBlocks.isEmpty()) {
+            // Identifica jogadores dentro da area da tempestade antes de limpar originalBlocks
+            List<Player> playersToEvacuate = new ArrayList<>();
             if (baseCenter != null && baseCenter.getWorld() != null) {
                 World w = baseCenter.getWorld();
+                int cx = baseCenter.getBlockX();
+                int cz = baseCenter.getBlockZ();
                 for (Player p : w.getPlayers()) {
-                    Location pLoc = p.getLocation().toBlockLocation();
-                    if (originalBlocks.containsKey(pLoc) || p.getLocation().distanceSquared(baseCenter) <= 14400.0) {
-                        int safeY = findGroundSurfaceY(w, pLoc.getBlockX(), baseCenter.getBlockY(), pLoc.getBlockZ());
-                        if (pLoc.getBlockY() <= safeY) {
-                            p.teleport(new Location(w, p.getLocation().getX(), safeY + 1.5, p.getLocation().getZ(),
-                                    p.getLocation().getYaw(), p.getLocation().getPitch()));
-                        }
+                    Location pLoc = p.getLocation();
+                    Location blockLoc = pLoc.toBlockLocation();
+                    boolean inArea = originalBlocks.containsKey(blockLoc)
+                            || originalBlocks.containsKey(blockLoc.clone().add(0, 1, 0))
+                            || (Math.abs(pLoc.getBlockX() - cx) <= 125 && Math.abs(pLoc.getBlockZ() - cz) <= 125);
+                    if (inArea) {
+                        playersToEvacuate.add(p);
                     }
                 }
             }
 
+            // 1. Restaura primeiro todos os blocos originais (solidos e depois nao-solidos)
             for (Map.Entry<Location, BlockData> entry : originalBlocks.entrySet()) {
                 if (entry.getValue().getMaterial().isSolid()) {
                     Location loc = entry.getKey();
@@ -1140,6 +1147,39 @@ public class EndStormManager {
                     World w = loc.getWorld();
                     if (w != null) {
                         loc.getBlock().setBlockData(entry.getValue(), false);
+                    }
+                }
+            }
+
+            // 2. Apos restaurar o terreno, eleva qualquer jogador preso/soterrado para a superficie segura
+            if (baseCenter != null && baseCenter.getWorld() != null) {
+                World w = baseCenter.getWorld();
+                for (Player p : playersToEvacuate) {
+                    if (!p.isOnline() || p.isDead() || !w.equals(p.getWorld())) {
+                        continue;
+                    }
+                    Location cur = p.getLocation();
+                    Block feet = cur.getBlock();
+                    Block head = cur.clone().add(0, 1, 0).getBlock();
+                    int surfaceY = w.getHighestBlockYAt(cur.getBlockX(), cur.getBlockZ());
+                    boolean buriedOrUnsafe = !feet.isPassable() || !head.isPassable()
+                            || feet.getType() == Material.LAVA || head.getType() == Material.LAVA
+                            || cur.getBlockY() <= surfaceY;
+                    if (buriedOrUnsafe) {
+                        int safeY = Math.max(surfaceY, cur.getBlockY());
+                        int maxY = w.getMaxHeight() - 2;
+                        while (safeY < maxY) {
+                            Block b1 = w.getBlockAt(cur.getBlockX(), safeY + 1, cur.getBlockZ());
+                            Block b2 = w.getBlockAt(cur.getBlockX(), safeY + 2, cur.getBlockZ());
+                            if (b1.isPassable() && b2.isPassable()
+                                    && b1.getType() != Material.LAVA && b2.getType() != Material.LAVA) {
+                                break;
+                            }
+                            safeY++;
+                        }
+                        p.setFallDistance(0f);
+                        p.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 60, 4, false, false, false));
+                        p.teleport(new Location(w, cur.getX(), safeY + 1.1, cur.getZ(), cur.getYaw(), cur.getPitch()));
                     }
                 }
             }

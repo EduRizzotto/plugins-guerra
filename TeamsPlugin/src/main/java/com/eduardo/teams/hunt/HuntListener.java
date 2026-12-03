@@ -1,6 +1,7 @@
 package com.eduardo.teams.hunt;
 
 import com.eduardo.teams.TeamsPlugin;
+import com.eduardo.teams.manager.TeamManager;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
@@ -11,6 +12,8 @@ import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.PlayerItemConsumeEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+
+import java.util.UUID;
 
 /**
  * Listener do Evento de Cacada: detecta abate das presas, transfere presa ao quitar e impede remover Glowing com leite.
@@ -25,11 +28,21 @@ public class HuntListener implements Listener {
         this.huntManager = huntManager;
     }
 
-    @EventHandler(priority = EventPriority.HIGH)
+    @EventHandler(priority = EventPriority.HIGHEST)
     public void onPreyDeath(PlayerDeathEvent event) {
         Player prey = event.getEntity();
         if (huntManager.isPrey(prey.getUniqueId())) {
-            huntManager.handlePreyDeath(prey, prey.getKiller());
+            Player killer = prey.getKiller();
+            if (killer == null || killer.equals(prey)) {
+                TeamManager tm = plugin.getTeamManager();
+                if (tm != null) {
+                    UUID resolvedKillerId = tm.getResolvedPvpKiller(prey.getUniqueId());
+                    if (resolvedKillerId != null && !resolvedKillerId.equals(prey.getUniqueId())) {
+                        killer = Bukkit.getPlayer(resolvedKillerId);
+                    }
+                }
+            }
+            huntManager.handlePreyDeath(prey, killer);
         }
     }
 

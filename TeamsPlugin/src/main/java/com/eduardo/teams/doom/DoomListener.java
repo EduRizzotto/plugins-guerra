@@ -2,6 +2,7 @@ package com.eduardo.teams.doom;
 
 import com.eduardo.teams.manager.TeamManager;
 import com.eduardo.teams.model.Team;
+import com.eduardo.teams.util.EventItemProtectionUtil;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Location;
@@ -36,14 +37,19 @@ import org.bukkit.event.entity.SpawnerSpawnEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.InventoryMoveItemEvent;
+import org.bukkit.event.inventory.InventoryPickupItemEvent;
 import org.bukkit.event.inventory.InventoryType;
+import org.bukkit.event.inventory.PrepareItemCraftEvent;
+import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
 import org.bukkit.event.player.PlayerBucketEmptyEvent;
 import org.bukkit.event.player.PlayerBucketFillEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
@@ -349,8 +355,67 @@ public class DoomListener implements Listener {
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSwapHandArtifact(PlayerSwapHandItemsEvent event) {
+        if (EventItemProtectionUtil.matchesOrContainedInBundle(event.getMainHandItem(), doomManager::isDoomArtifact)
+                || EventItemProtectionUtil.matchesOrContainedInBundle(event.getOffHandItem(), doomManager::isDoomArtifact)) {
+            event.setCancelled(true);
+            event.getPlayer().sendActionBar(Component.text("💀 Você não pode mover o Coração do Doom com a tecla F!", NamedTextColor.RED));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onInteractEntityArtifact(PlayerInteractEntityEvent event) {
+        ItemStack item = event.getPlayer().getInventory().getItem(event.getHand());
+        if (EventItemProtectionUtil.matchesOrContainedInBundle(item, doomManager::isDoomArtifact)) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onArmorStandManipulateArtifact(PlayerArmorStandManipulateEvent event) {
+        if (EventItemProtectionUtil.matchesOrContainedInBundle(event.getPlayerItem(), doomManager::isDoomArtifact)
+                || EventItemProtectionUtil.matchesOrContainedInBundle(event.getArmorStandItem(), doomManager::isDoomArtifact)) {
+            event.setCancelled(true);
+            event.getPlayer().sendActionBar(Component.text("💀 O Coração do Doom não pode ser colocado em Suportes de Armadura!", NamedTextColor.RED));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onInteractDirectInsertBlockArtifact(PlayerInteractEvent event) {
+        if (event.getAction() != Action.RIGHT_CLICK_BLOCK) {
+            return;
+        }
+        if (EventItemProtectionUtil.isDirectInsertBlock(event.getClickedBlock())
+                && EventItemProtectionUtil.matchesOrContainedInBundle(event.getItem(), doomManager::isDoomArtifact)) {
+            event.setCancelled(true);
+            event.getPlayer().sendActionBar(Component.text("💀 O Coração do Doom não pode ser guardado em Vasos Decorados!", NamedTextColor.RED));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onPrepareCraftArtifact(PrepareItemCraftEvent event) {
+        for (ItemStack item : event.getInventory().getMatrix()) {
+            if (EventItemProtectionUtil.matchesOrContainedInBundle(item, doomManager::isDoomArtifact)) {
+                event.getInventory().setResult(null);
+                return;
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onInventoryClick(InventoryClickEvent event) {
         if (!(event.getWhoClicked() instanceof Player player)) {
+            return;
+        }
+
+        if (EventItemProtectionUtil.isOffhandSwapInvolvingEventItem(event, doomManager::isDoomArtifact)) {
+            event.setCancelled(true);
+            player.sendActionBar(Component.text("💀 Você não pode mover o Coração do Doom com a tecla F!", NamedTextColor.RED));
+            return;
+        }
+        if (EventItemProtectionUtil.isBundleInteractionWithEventItem(event, doomManager::isDoomArtifact)) {
+            event.setCancelled(true);
+            player.sendActionBar(Component.text("💀 O Coração do Doom não pode ser colocado em Trouxas (Bundles)!", NamedTextColor.RED));
             return;
         }
 
@@ -358,9 +423,9 @@ public class DoomListener implements Listener {
         ItemStack cursor = event.getCursor();
         ItemStack hotbar = (event.getHotbarButton() >= 0) ? player.getInventory().getItem(event.getHotbarButton()) : null;
 
-        boolean involvesArtifact = doomManager.isDoomArtifact(current)
-                || doomManager.isDoomArtifact(cursor)
-                || doomManager.isDoomArtifact(hotbar);
+        boolean involvesArtifact = EventItemProtectionUtil.matchesOrContainedInBundle(current, doomManager::isDoomArtifact)
+                || EventItemProtectionUtil.matchesOrContainedInBundle(cursor, doomManager::isDoomArtifact)
+                || EventItemProtectionUtil.matchesOrContainedInBundle(hotbar, doomManager::isDoomArtifact);
         if (!involvesArtifact) {
             return;
         }
@@ -400,7 +465,7 @@ public class DoomListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onInventoryDrag(InventoryDragEvent event) {
-        if (doomManager.isDoomArtifact(event.getOldCursor())) {
+        if (EventItemProtectionUtil.matchesOrContainedInBundle(event.getOldCursor(), doomManager::isDoomArtifact)) {
             Inventory topInv = event.getView().getTopInventory();
             if (topInv.getType() != InventoryType.CRAFTING && topInv.getType() != InventoryType.CREATIVE) {
                 event.setCancelled(true);
@@ -410,14 +475,21 @@ public class DoomListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onInventoryMoveItem(InventoryMoveItemEvent event) {
-        if (doomManager.isDoomArtifact(event.getItem())) {
+        if (EventItemProtectionUtil.matchesOrContainedInBundle(event.getItem(), doomManager::isDoomArtifact)) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onHopperPickupArtifact(InventoryPickupItemEvent event) {
+        if (EventItemProtectionUtil.matchesOrContainedInBundle(event.getItem().getItemStack(), doomManager::isDoomArtifact)) {
             event.setCancelled(true);
         }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPlayerDropArtifact(PlayerDropItemEvent event) {
-        if (doomManager.isDoomArtifact(event.getItemDrop().getItemStack())) {
+        if (EventItemProtectionUtil.matchesOrContainedInBundle(event.getItemDrop().getItemStack(), doomManager::isDoomArtifact)) {
             event.setCancelled(true);
             event.getPlayer().sendMessage(Component.text(
                     "Você não pode largar o Coração do Doom! Saia vivo pela entrada da Fortaleza para vencer!",
@@ -428,6 +500,11 @@ public class DoomListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onArtifactPickup(EntityPickupItemEvent event) {
         ItemStack stack = event.getItem().getItemStack();
+        if (EventItemProtectionUtil.isBundle(stack)
+                && EventItemProtectionUtil.stripMatchingFromBundleStack(stack, doomManager::isDoomArtifact)) {
+            event.getItem().setItemStack(stack);
+            return;
+        }
         if (!doomManager.isDoomArtifact(stack)) {
             return;
         }
@@ -437,8 +514,14 @@ public class DoomListener implements Listener {
             return;
         }
 
+        if (!doomManager.isActiveDroppedArtifactEntity(event.getItem().getUniqueId())) {
+            event.getItem().remove();
+            return;
+        }
+
         Team team = teamManager.getPlayerTeam(player.getUniqueId());
         if (team == null) {
+            player.sendActionBar(Component.text("💀 Você precisa pertencer a um time (/team) para pegar o Coração do Doom!", NamedTextColor.RED));
             return;
         }
         doomManager.pickupDroppedArtifact(player, team, event.getItem());
@@ -448,11 +531,11 @@ public class DoomListener implements Listener {
     public void onCarrierDeath(PlayerDeathEvent event) {
         Player dead = event.getEntity();
         boolean hadArtifact = doomManager.isCarrier(dead)
-                || event.getDrops().stream().anyMatch(doomManager::isDoomArtifact);
+                || event.getDrops().stream().anyMatch(item -> EventItemProtectionUtil.matchesOrContainedInBundle(item, doomManager::isDoomArtifact));
         if (!hadArtifact) {
             return;
         }
-        event.getDrops().removeIf(doomManager::isDoomArtifact);
+        EventItemProtectionUtil.stripMatchingFromDrops(event.getDrops(), doomManager::isDoomArtifact);
         doomManager.handleCarrierLostArtifact(dead, dead.getKiller(), dead.getLocation());
     }
 

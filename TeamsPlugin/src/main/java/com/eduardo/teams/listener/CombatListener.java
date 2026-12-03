@@ -251,6 +251,9 @@ public class CombatListener implements Listener {
                 ? directKiller.getUniqueId()
                 : taggedAttacker;
 
+        // Expoe o killer resolvido (incluindo queda/void/combat-log apos 5s) para HuntListener e QuestListener
+        teamManager.recordResolvedPvpKiller(victim.getUniqueId(), killerId);
+
         // Contabiliza apenas se a morte foi causada por um jogador ou durante combate PvP
         if (killerId != null && !killerId.equals(victim.getUniqueId())) {
             teamManager.recordPvpKillAndDeath(killerId, victim.getUniqueId());

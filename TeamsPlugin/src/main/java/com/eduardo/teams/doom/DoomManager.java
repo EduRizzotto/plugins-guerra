@@ -5,6 +5,7 @@ import com.eduardo.teams.compass.EventCompassManager;
 import com.eduardo.teams.compass.EventCompassManager.CompassEventType;
 import com.eduardo.teams.manager.TeamManager;
 import com.eduardo.teams.model.Team;
+import com.eduardo.teams.util.EventItemProtectionUtil;
 import com.eduardo.teams.util.XaeroWaypointUtil;
 import net.kyori.adventure.bossbar.BossBar;
 import net.kyori.adventure.text.Component;
@@ -1700,6 +1701,16 @@ public class DoomManager {
         }
     }
 
+    /**
+     * Valida se a entidade Item no chao corresponde ao Coracao DOOM oficialmente dropado no evento atual.
+     */
+    public boolean isActiveDroppedArtifactEntity(UUID entityId) {
+        return active
+                && carrierId == null
+                && droppedArtifactEntityId != null
+                && droppedArtifactEntityId.equals(entityId);
+    }
+
     public void removeAllDoomArtifactsFromPlayer(Player player) {
         if (player == null) {
             return;
@@ -1710,8 +1721,12 @@ public class DoomManager {
                 inv.setItem(i, null);
             }
         }
-        if (isDoomArtifact(player.getItemOnCursor())) {
+        EventItemProtectionUtil.stripMatchingFromBundlesInInventory(inv, this::isDoomArtifact);
+        ItemStack cursor = player.getItemOnCursor();
+        if (isDoomArtifact(cursor)) {
             player.setItemOnCursor(null);
+        } else if (EventItemProtectionUtil.stripMatchingFromBundleStack(cursor, this::isDoomArtifact)) {
+            player.setItemOnCursor(cursor);
         }
     }
 

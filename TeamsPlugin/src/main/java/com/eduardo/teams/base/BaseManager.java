@@ -26,6 +26,7 @@ import java.util.Map;
 public class BaseManager {
 
     public static final int BASE_RADIUS = 30;
+    public static final int BASE_VERTICAL_RADIUS = 30;
     public static final int MAX_TNT_PER_TEAM = 5;
     public static final long TNT_CYCLE_DURATION_MS = 3L * 24L * 60L * 60L * 1000L; // 3 dias (72 horas)
 
@@ -119,6 +120,14 @@ public class BaseManager {
             return centerX + BASE_RADIUS;
         }
 
+        public int getMinY() {
+            return centerY - BASE_VERTICAL_RADIUS;
+        }
+
+        public int getMaxY() {
+            return centerY + BASE_VERTICAL_RADIUS;
+        }
+
         public int getMinZ() {
             return centerZ - BASE_RADIUS;
         }
@@ -132,8 +141,9 @@ public class BaseManager {
                 return false;
             }
             int x = block.getX();
+            int y = block.getY();
             int z = block.getZ();
-            if (x < getMinX() || x > getMaxX() || z < getMinZ() || z > getMaxZ()) {
+            if (x < getMinX() || x > getMaxX() || y < getMinY() || y > getMaxY() || z < getMinZ() || z > getMaxZ()) {
                 return false;
             }
             return block.getWorld().getName().equalsIgnoreCase(worldName);
@@ -144,8 +154,9 @@ public class BaseManager {
                 return false;
             }
             int x = loc.getBlockX();
+            int y = loc.getBlockY();
             int z = loc.getBlockZ();
-            if (x < getMinX() || x > getMaxX() || z < getMinZ() || z > getMaxZ()) {
+            if (x < getMinX() || x > getMaxX() || y < getMinY() || y > getMaxY() || z < getMinZ() || z > getMaxZ()) {
                 return false;
             }
             World world = loc.getWorld();

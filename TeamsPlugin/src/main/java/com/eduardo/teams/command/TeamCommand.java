@@ -358,9 +358,44 @@ public class TeamCommand implements CommandExecutor, TabCompleter {
         );
     }
 
+    private String getEventLockReasonForMember(UUID memberId) {
+        com.eduardo.teams.TeamsPlugin plugin = com.eduardo.teams.TeamsPlugin.instance();
+        if (plugin == null) {
+            return null;
+        }
+        if (plugin.getBattleRoyaleManager() != null && plugin.getBattleRoyaleManager().isActive()) {
+            return "Não é permitido alterar times durante o Battle Royale!";
+        }
+        if (plugin.getCtfManager() != null && plugin.getCtfManager().isActive()) {
+            return "Não é permitido alterar times durante o Capture The Flag!";
+        }
+        if (memberId != null) {
+            if (plugin.getHuntManager() != null && plugin.getHuntManager().isPrey(memberId)) {
+                return "Não é permitido sair/expulsar/desfazer o time enquanto for a Presa da Caçada!";
+            }
+            if (plugin.getRelicManager() != null && plugin.getRelicManager().isCarrier(memberId)) {
+                return "Não é permitido sair/expulsar/desfazer o time enquanto estiver carregando a Relíquia!";
+            }
+            if (plugin.getCtfManager() != null && plugin.getCtfManager().isCarryingFlag(memberId)) {
+                return "Não é permitido sair/expulsar/desfazer o time enquanto estiver carregando uma Bandeira!";
+            }
+            Player online = Bukkit.getPlayer(memberId);
+            if (online != null && plugin.getDoomManager() != null && plugin.getDoomManager().isCarrier(online)) {
+                return "Não é permitido sair/expulsar/desfazer o time enquanto estiver carregando o Coração do Doom!";
+            }
+        }
+        return null;
+    }
+
     public void handleAccept(Player player, String[] args) {
         if (teamManager.getPlayerTeam(player.getUniqueId()) != null) {
             player.sendMessage(Component.text("Voce ja faz parte de um time!", NamedTextColor.RED));
+            return;
+        }
+
+        String eventLock = getEventLockReasonForMember(player.getUniqueId());
+        if (eventLock != null) {
+            player.sendMessage(Component.text("⚠ " + eventLock, NamedTextColor.RED));
             return;
         }
 
@@ -416,6 +451,12 @@ public class TeamCommand implements CommandExecutor, TabCompleter {
         int targetCombatSec = teamManager.getCombatRemainingSeconds(targetId);
         if (targetCombatSec > 0) {
             player.sendMessage(Component.text("⚔ Voce nao pode expulsar esse membro enquanto ele estiver em combate PvP! Aguarde " + targetCombatSec + "s.", NamedTextColor.RED));
+            return;
+        }
+
+        String eventLock = getEventLockReasonForMember(targetId);
+        if (eventLock != null) {
+            player.sendMessage(Component.text("⚠ " + eventLock, NamedTextColor.RED));
             return;
         }
 
@@ -478,6 +519,12 @@ public class TeamCommand implements CommandExecutor, TabCompleter {
             return;
         }
 
+        String eventLock = getEventLockReasonForMember(player.getUniqueId());
+        if (eventLock != null) {
+            player.sendMessage(Component.text("⚠ " + eventLock, NamedTextColor.RED));
+            return;
+        }
+
         teamManager.removeMember(team, player.getUniqueId());
         player.sendMessage(Component.text("Voce saiu do time " + team.getName() + ".", NamedTextColor.YELLOW));
         broadcastToTeam(
@@ -508,6 +555,11 @@ public class TeamCommand implements CommandExecutor, TabCompleter {
                 OfflinePlayer memberOffline = Bukkit.getOfflinePlayer(memberId);
                 String memberName = memberOffline.getName() != null ? memberOffline.getName() : "Um membro";
                 player.sendMessage(Component.text("⚔ Voce nao pode desfazer o time enquanto " + memberName + " estiver em combate PvP! Aguarde " + memberCombatSec + "s.", NamedTextColor.RED));
+                return;
+            }
+            String memberEventLock = getEventLockReasonForMember(memberId);
+            if (memberEventLock != null) {
+                player.sendMessage(Component.text("⚠ " + memberEventLock, NamedTextColor.RED));
                 return;
             }
         }

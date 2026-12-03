@@ -301,17 +301,21 @@ public class BattleRoyaleManager {
         // Pre-carrega assincronamente o chunk central (centerX, centerZ) sem travar a main thread
         resolveCenterSafeLocationAsync(targetWorld, (int) this.centerX, (int) this.centerZ);
 
-        // Registra os participantes vivos e agenda puxada assincrona apenas para quem estiver fora de ±2000 ou no Nether/End
+        // Registra apenas jogadores com time valido como participantes vivos; jogadores sem time assistem como espectadores
         List<Player> outsidePlayers = new ArrayList<>();
         for (Player p : Bukkit.getOnlinePlayers()) {
             if (p.getGameMode() == GameMode.SPECTATOR) {
                 continue;
             }
-            this.alivePlayers.add(p.getUniqueId());
             Team t = teamManager.getPlayerTeam(p.getUniqueId());
-            if (t != null) {
-                this.initialTeamKeys.add(t.getName().toLowerCase(Locale.ROOT));
+            if (t == null) {
+                this.putIntoSpectator.add(p.getUniqueId());
+                p.setGameMode(GameMode.SPECTATOR);
+                p.sendMessage(Component.text("⚔ [Battle Royale] Você não pertence a nenhum time (/team) e foi colocado como espectador!", NamedTextColor.YELLOW));
+                continue;
             }
+            this.alivePlayers.add(p.getUniqueId());
+            this.initialTeamKeys.add(t.getName().toLowerCase(Locale.ROOT));
             if (isOutsideInitialArena(p, initialRadius)) {
                 outsidePlayers.add(p);
             }

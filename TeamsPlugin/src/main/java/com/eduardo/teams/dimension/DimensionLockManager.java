@@ -127,20 +127,47 @@ public class DimensionLockManager {
         }
     }
 
-    private void evacuatePlayersFromDimension(World.Environment env) {
+    public boolean isEnvironmentBlocked(World.Environment env) {
+        if (env == null) {
+            return false;
+        }
+        return (env == World.Environment.NETHER && !this.netherOpen)
+                || (env == World.Environment.THE_END && !this.endOpen);
+    }
+
+    public Location getSafeOverworldReturnLocation(Player player) {
         World overworld = getDefaultOverworld();
         if (overworld == null) {
+            return null;
+        }
+        Location target = (player != null) ? player.getRespawnLocation() : null;
+        if (target == null || target.getWorld() == null || target.getWorld().getEnvironment() != World.Environment.NORMAL) {
+            target = overworld.getSpawnLocation();
+        }
+        return target;
+    }
+
+    public void evacuatePlayerIfInBlockedDimension(Player player) {
+        if (player == null || !player.isOnline()) {
             return;
         }
-        Location fallbackSpawn = overworld.getSpawnLocation();
+        World.Environment env = player.getWorld().getEnvironment();
+        if (!isEnvironmentBlocked(env)) {
+            return;
+        }
+        Location target = getSafeOverworldReturnLocation(player);
+        if (target == null) {
+            return;
+        }
+        player.setFallDistance(0f);
+        player.teleport(target);
+        player.sendMessage(Component.text("🔒 Esta dimensão está bloqueada! Você foi enviado de volta ao Overworld.", NamedTextColor.YELLOW));
+    }
+
+    private void evacuatePlayersFromDimension(World.Environment env) {
         for (Player player : Bukkit.getOnlinePlayers()) {
             if (player.getWorld().getEnvironment() == env) {
-                Location target = player.getRespawnLocation();
-                if (target == null || target.getWorld() == null || target.getWorld().getEnvironment() == env) {
-                    target = fallbackSpawn;
-                }
-                player.teleport(target);
-                player.sendMessage(Component.text("🔒 Esta dimensão foi bloqueada! Você foi enviado de volta ao Overworld.", NamedTextColor.YELLOW));
+                evacuatePlayerIfInBlockedDimension(player);
             }
         }
     }

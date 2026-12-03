@@ -63,6 +63,8 @@ public class TeamManager {
     private static final long PVP_KILL_COOLDOWN_MS = 5L * 60L * 1000L; // 5 minutos por vitima
     private final Map<UUID, PlayerStats> playerStatsMap = new HashMap<>();
     private final Map<UUID, CombatTag> lastDamageMap = new HashMap<>();
+    // Mapa victimUUID -> ultimo killer resolvido no PlayerDeathEvent (valido por 5s para HuntListener e QuestListener)
+    private final Map<UUID, CombatTag> lastResolvedKillerMap = new HashMap<>();
     // Mapa "killerUUID:victimUUID" -> timestamp do ultimo abate que concedeu pontos e quest
     private final Map<String, Long> pvpKillCooldownMap = new HashMap<>();
     // Mapa "killerUUID:victimUUID" -> se o ultimo abate processado concedeu recompensa (para sincronizar com QuestListener)
@@ -379,6 +381,40 @@ public class TeamManager {
         if (System.currentTimeMillis() - tag.timestamp() <= COMBAT_TAG_DURATION_MS) {
             return tag.attackerId();
         }
+        return null;
+    }
+
+    /**
+     * Registra o assassino efetivo resolvido pelo CombatListener durante o PlayerDeathEvent
+     * (incluindo kills indiretas por queda/void/combat-log apos 5s) para que HuntListener
+     * e QuestListener possam consultar no mesmo evento mesmo apos o consumo da tag de 15s.
+     */
+    public void recordResolvedPvpKiller(UUID victimId, UUID killerId) {
+        if (victimId == null) {
+            return;
+        }
+        if (killerId == null || killerId.equals(victimId)) {
+            lastResolvedKillerMap.remove(victimId);
+            return;
+        }
+        lastResolvedKillerMap.put(victimId, new CombatTag(killerId, System.currentTimeMillis()));
+    }
+
+    /**
+     * Retorna o assassino resolvido recentemente (ultimos 5s) para esta vitima, sem consumir.
+     */
+    public UUID getResolvedPvpKiller(UUID victimId) {
+        if (victimId == null) {
+            return null;
+        }
+        CombatTag tag = lastResolvedKillerMap.get(victimId);
+        if (tag == null) {
+            return null;
+        }
+        if (System.currentTimeMillis() - tag.timestamp() <= 5_000L) {
+            return tag.attackerId();
+        }
+        lastResolvedKillerMap.remove(victimId);
         return null;
     }
 

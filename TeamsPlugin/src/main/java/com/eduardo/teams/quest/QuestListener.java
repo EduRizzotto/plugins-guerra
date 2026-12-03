@@ -3,6 +3,7 @@ package com.eduardo.teams.quest;
 import com.eduardo.teams.gui.TeamGui;
 import com.eduardo.teams.manager.TeamManager;
 import com.eduardo.teams.model.Team;
+import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -53,6 +54,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * Listener completo e protegido contra exploits para todas as Quests Diarias de Equipe.
@@ -241,6 +243,12 @@ public class QuestListener implements Listener {
     public void onPlayerDeath(PlayerDeathEvent event) {
         Player victim = event.getEntity();
         Player killer = victim.getKiller();
+        if (killer == null || killer.equals(victim)) {
+            UUID resolvedKillerId = teamManager.getResolvedPvpKiller(victim.getUniqueId());
+            if (resolvedKillerId != null && !resolvedKillerId.equals(victim.getUniqueId())) {
+                killer = Bukkit.getPlayer(resolvedKillerId);
+            }
+        }
         if (killer == null || killer.equals(victim)) {
             return;
         }

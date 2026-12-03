@@ -1,6 +1,7 @@
 package com.eduardo.teams.compass;
 
 import com.eduardo.teams.TeamsPlugin;
+import com.eduardo.teams.util.EventItemProtectionUtil;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -107,6 +108,12 @@ public class EventCompassManager {
         if (player == null || !player.isOnline() || player.isDead() || targetLocation == null) {
             return;
         }
+        com.eduardo.teams.TeamsPlugin plugin = com.eduardo.teams.TeamsPlugin.instance();
+        if (plugin != null && plugin.getTeamManager() != null
+                && plugin.getTeamManager().getPlayerTeam(player.getUniqueId()) == null) {
+            removeCompassFromPlayer(player, type);
+            return;
+        }
 
         Location blockTarget = targetLocation.toBlockLocation();
         PlayerInventory inv = player.getInventory();
@@ -206,8 +213,12 @@ public class EventCompassManager {
             return;
         }
         removeCompassFromInventoryOnly(player.getInventory(), type);
-        if (getCompassType(player.getItemOnCursor()) == type) {
+        EventItemProtectionUtil.stripMatchingFromBundlesInInventory(player.getInventory(), item -> getCompassType(item) == type);
+        ItemStack cursor = player.getItemOnCursor();
+        if (getCompassType(cursor) == type) {
             player.setItemOnCursor(null);
+        } else if (EventItemProtectionUtil.stripMatchingFromBundleStack(cursor, item -> getCompassType(item) == type)) {
+            player.setItemOnCursor(cursor);
         }
         Inventory top = player.getOpenInventory().getTopInventory();
         for (int i = 0; i < top.getSize(); i++) {
@@ -215,6 +226,7 @@ public class EventCompassManager {
                 top.setItem(i, null);
             }
         }
+        EventItemProtectionUtil.stripMatchingFromBundlesInInventory(top, item -> getCompassType(item) == type);
     }
 
     /**

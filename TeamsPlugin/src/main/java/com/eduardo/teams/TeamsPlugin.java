@@ -14,6 +14,7 @@ import com.eduardo.teams.base.BaseCommand;
 import com.eduardo.teams.base.BaseListener;
 import com.eduardo.teams.base.BaseManager;
 import com.eduardo.teams.board.PlacarCommand;
+import com.eduardo.teams.board.RankCommand;
 import com.eduardo.teams.board.WallBoardListener;
 import com.eduardo.teams.board.WallBoardManager;
 import com.eduardo.teams.command.LeaderCommand;
@@ -326,6 +327,13 @@ public final class TeamsPlugin extends JavaPlugin {
             pvpCmd.setTabCompleter(pvpCommand);
         }
 
+        RankCommand rankCommand = new RankCommand(this.wallBoardManager, this.teamManager);
+        PluginCommand rankCmd = getCommand("rank");
+        if (rankCmd != null) {
+            rankCmd.setExecutor(rankCommand);
+            rankCmd.setTabCompleter(rankCommand);
+        }
+
         TrackerHornListener hornListener = new TrackerHornListener(this.trackerHornManager, this.teamManager);
         hornListener.setQuestManager(this.questManager);
 
@@ -386,6 +394,17 @@ public final class TeamsPlugin extends JavaPlugin {
     public boolean isBattleRoyaleActive() {
         return this.battleRoyaleManager != null && this.battleRoyaleManager.isActive();
     }
+
+    public static TeamsPlugin instance() {
+        return JavaPlugin.getPlugin(TeamsPlugin.class);
+    }
+
+    public TeamManager getTeamManager() { return this.teamManager; }
+    public HuntManager getHuntManager() { return this.huntManager; }
+    public RelicManager getRelicManager() { return this.relicManager; }
+    public CtfManager getCtfManager() { return this.ctfManager; }
+    public DoomManager getDoomManager() { return this.doomManager; }
+    public BattleRoyaleManager getBattleRoyaleManager() { return this.battleRoyaleManager; }
 
     @Override
     public void onDisable() {

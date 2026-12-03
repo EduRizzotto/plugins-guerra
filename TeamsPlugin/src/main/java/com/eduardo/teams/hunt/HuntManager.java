@@ -325,6 +325,18 @@ public class HuntManager {
         }
     }
 
+    private String findTeamKeyByPrey(UUID preyId) {
+        if (preyId == null) {
+            return null;
+        }
+        for (Map.Entry<String, UUID> entry : activePreysByTeam.entrySet()) {
+            if (preyId.equals(entry.getValue())) {
+                return entry.getKey();
+            }
+        }
+        return null;
+    }
+
     /**
      * Se a presa quitar no meio da Cacada, sorteia imediatamente outro membro online do mesmo time
      * para virar a presa no lugar dela!
@@ -335,7 +347,8 @@ public class HuntManager {
         }
 
         UUID quitId = quittingPrey.getUniqueId();
-        if (!isPrey(quitId)) {
+        String registeredTeamKey = findTeamKeyByPrey(quitId);
+        if (registeredTeamKey == null) {
             return;
         }
 
@@ -343,7 +356,10 @@ public class HuntManager {
 
         Team team = teamManager.getPlayerTeam(quitId);
         if (team == null) {
-            activePreysByTeam.values().removeIf(id -> id.equals(quitId));
+            team = teamManager.getTeamByName(registeredTeamKey);
+        }
+        if (team == null) {
+            activePreysByTeam.remove(registeredTeamKey);
             return;
         }
 
@@ -441,16 +457,22 @@ public class HuntManager {
      * Chamado quando uma Presa morre durante o evento de Cacada.
      */
     public void handlePreyDeath(Player prey, Player killer) {
-        if (state != HuntState.ACTIVE || !isPrey(prey.getUniqueId())) {
+        String registeredTeamKey = findTeamKeyByPrey(prey.getUniqueId());
+        if (state != HuntState.ACTIVE || registeredTeamKey == null) {
             return;
         }
 
         Team preyTeam = teamManager.getPlayerTeam(prey.getUniqueId());
+        if (preyTeam == null) {
+            preyTeam = teamManager.getTeamByName(registeredTeamKey);
+        }
+        teamsAwaitingReconnectPrey.remove(registeredTeamKey);
         if (preyTeam != null) {
             teamsAwaitingReconnectPrey.remove(preyTeam.getName().toLowerCase(Locale.ROOT));
         }
 
         // Remove da lista de presas ativas
+        activePreysByTeam.remove(registeredTeamKey);
         activePreysByTeam.values().removeIf(uuid -> uuid.equals(prey.getUniqueId()));
         prey.removePotionEffect(PotionEffectType.GLOWING);
 
@@ -472,7 +494,7 @@ public class HuntManager {
                             .append(Component.newline())
             );
 
-            onPreyKilledRewardHook(killer, killerTeam, prey, preyTeam);
+            onPreyKilledRewardHook(killer, killerTeam, prey, preyTeam, registeredTeamKey);
         } else {
             Bukkit.broadcast(
                     Component.text("🎯 [CAÇADA] ", NamedTextColor.GOLD, TextDecoration.BOLD)
@@ -503,12 +525,15 @@ public class HuntManager {
     /**
      * Gancho pronto para quando implementarmos o sistema de pontos por equipe.
      */
-    protected void onPreyKilledRewardHook(Player killer, Team killerTeam, Player prey, Team preyTeam) {
-        if (killerTeam != null && !killerTeam.equals(preyTeam)) {
+    protected void onPreyKilledRewardHook(Player killer, Team killerTeam, Player prey, Team preyTeam, String registeredPreyTeamKey) {
+        boolean sameTeamAsPrey = (killerTeam != null && killerTeam.equals(preyTeam))
+                || (killerTeam != null && registeredPreyTeamKey != null
+                && killerTeam.getName().equalsIgnoreCase(registeredPreyTeamKey));
+        if (killerTeam != null && !sameTeamAsPrey) {
             teamManager.awardTeamPoints(killerTeam, TeamManager.POINTS_HUNT_KILL_PREY, "Abate da Presa " + prey.getName() + " na Caçada");
-        }
-        if (questManager != null && killer != null) {
-            questManager.recordAction(killer, QuestActionType.SERVER_KILL_PREY, null, null, 1);
+            if (questManager != null && killer != null) {
+                questManager.recordAction(killer, QuestActionType.SERVER_KILL_PREY, null, null, 1);
+            }
         }
     }
 

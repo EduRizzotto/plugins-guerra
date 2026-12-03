@@ -709,29 +709,33 @@ public class ConstructionWandPlugin extends JavaPlugin implements Listener, Comm
         Material firstPlacedMaterial = null;
         Random rng = new Random();
 
+        // Carrega suprimentos (offhand + inventario + Shulker Boxes) UMA UNICA VEZ por clique para evitar lag de NBT
+        SupplyBatchTracker supply = isCreative ? null : new SupplyBatchTracker(player);
+
+        // Coleta entidades vivas na caixa envolvente de todos os candidatos em 1 unica query espacial
+        List<BoundingBox> nearbyLivingBoxes = collectNearbyLivingBoxes(clickedBlock.getWorld(), candidates);
+
         for (Block placeBlock : candidates) {
             Material matToPlace = desiredPlaceMaterial;
             BlockData dataToPlace = desiredBaseData.clone();
 
             // Se modo Aleatório (Random = YES) estiver ativo, escolhe um bloco aleatório da Hotbar (slots 0..8)
             if (randomOpt == RandomOption.YES) {
-                List<Material> hotbarBlocks = getHotbarPlaceableMaterials(player);
+                List<Material> hotbarBlocks = getHotbarPlaceableMaterials(player, supply);
                 if (hotbarBlocks.isEmpty()) break;
                 matToPlace = hotbarBlocks.get(rng.nextInt(hotbarBlocks.size()));
                 dataToPlace = matToPlace.createBlockData();
-            } else {
-                // Verifica se o jogador possui o bloco no inventário/offhand/shulker box (exceto no Criativo)
-                if (!isCreative && !hasBlockInSupply(player, matToPlace, matchOpt)) {
-                    break;
+            } else if (!isCreative) {
+                if (!supply.hasExact(matToPlace)) {
+                    if (matchOpt == MatchOption.SIMILAR) {
+                        Material fallback = supply.findSimilar(matToPlace);
+                        if (fallback == null) break;
+                        matToPlace = fallback;
+                        dataToPlace = matToPlace.createBlockData();
+                    } else {
+                        break;
+                    }
                 }
-            }
-
-            // Se MatchOption == SIMILAR e não tiver o bloco exato mas tiver um similar no inventário
-            if (!isCreative && randomOpt == RandomOption.NO && !hasExactBlockInSupply(player, matToPlace)) {
-                Material fallback = findSimilarBlockInSupply(player, matToPlace);
-                if (fallback == null) break;
-                matToPlace = fallback;
-                dataToPlace = matToPlace.createBlockData();
             }
 
             // Aplica a opção de Direção (TARGET copia a orientação do bloco alvo; PLAYER orienta para o jogador)
@@ -740,15 +744,17 @@ public class ConstructionWandPlugin extends JavaPlugin implements Listener, Comm
             }
 
             // Checa se não há uma entidade viva (jogador/mob) colidindo com a caixa do bloco
-            BoundingBox blockBox = BoundingBox.of(placeBlock);
-            boolean entityCollision = false;
-            for (Entity ent : placeBlock.getWorld().getNearbyEntities(blockBox)) {
-                if (ent instanceof LivingEntity) {
-                    entityCollision = true;
-                    break;
+            if (!nearbyLivingBoxes.isEmpty()) {
+                BoundingBox blockBox = BoundingBox.of(placeBlock);
+                boolean entityCollision = false;
+                for (BoundingBox livingBox : nearbyLivingBoxes) {
+                    if (livingBox.overlaps(blockBox)) {
+                        entityCollision = true;
+                        break;
+                    }
                 }
+                if (entityCollision) continue;
             }
-            if (entityCollision) continue;
 
             // Dispara BlockPlaceEvent para respeitar proteções de mundo/clãs/spawn
             BlockState previousState = placeBlock.getState();
@@ -772,9 +778,9 @@ public class ConstructionWandPlugin extends JavaPlugin implements Listener, Comm
                 continue;
             }
 
-            // Consome 1 bloco do suprimento do jogador (Inventário / Offhand / Shulker Box)
+            // Reserva 1 bloco no tracker em memoria (commit em lote no final do clique)
             if (!isCreative) {
-                if (!consumeOneBlockFromSupply(player, matToPlace)) {
+                if (!supply.reserveOne(matToPlace)) {
                     placeBlock.setBlockData(previousData, false);
                     continue;
                 }
@@ -784,6 +790,10 @@ public class ConstructionWandPlugin extends JavaPlugin implements Listener, Comm
                 firstPlacedMaterial = matToPlace;
             }
             placedCount++;
+        }
+
+        if (!isCreative && supply != null) {
+            supply.commitToInventory(player);
         }
 
         if (placedCount == 0) {
@@ -889,10 +899,10 @@ public class ConstructionWandPlugin extends JavaPlugin implements Listener, Comm
         int fy = face.getModY();
         int fz = face.getModZ();
 
-        // Se clicou em UP ou DOWN (plano X-Z)
+        // Se clicou em UP ou DOWN (plano X-Z — mantem estritamente em 2D sem espalhar no eixo Y)
         if (fy != 0) {
             if (lock == LockOption.HORIZONTAL || lock == LockOption.VERTICAL) {
-                addPlaneOffsets(offsets, true, true, true);
+                addPlaneOffsets(offsets, true, false, true);
             } else if (lock == LockOption.NORTHSOUTH) {
                 offsets.add(new int[]{0, 0, 1});
                 offsets.add(new int[]{0, 0, -1});
@@ -1038,6 +1048,175 @@ public class ConstructionWandPlugin extends JavaPlugin implements Listener, Comm
             }
         }
         return list;
+    }
+
+    private List<Material> getHotbarPlaceableMaterials(Player player, SupplyBatchTracker supply) {
+        List<Material> list = new ArrayList<>();
+        PlayerInventory inv = player.getInventory();
+        for (int i = 0; i < 9; i++) {
+            ItemStack item = inv.getItem(i);
+            if (item != null && item.getAmount() > 0 && isPlaceableSolidBlock(item.getType())) {
+                if (supply == null || supply.hasExact(item.getType())) {
+                    list.add(item.getType());
+                }
+            }
+        }
+        return list;
+    }
+
+    private List<BoundingBox> collectNearbyLivingBoxes(World world, List<Block> candidates) {
+        if (world == null || candidates.isEmpty()) {
+            return Collections.emptyList();
+        }
+        int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+        for (Block b : candidates) {
+            int x = b.getX(), y = b.getY(), z = b.getZ();
+            if (x < minX) minX = x;
+            if (y < minY) minY = y;
+            if (z < minZ) minZ = z;
+            if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+            if (z > maxZ) maxZ = z;
+        }
+        BoundingBox union = new BoundingBox(minX, minY, minZ, maxX + 1.0, maxY + 1.0, maxZ + 1.0);
+        List<BoundingBox> boxes = new ArrayList<>();
+        for (Entity ent : world.getNearbyEntities(union)) {
+            if (ent instanceof LivingEntity) {
+                boxes.add(ent.getBoundingBox());
+            }
+        }
+        return boxes;
+    }
+
+    /**
+     * Faz snapshot unico do estoque do jogador (offhand, inventario e Shulker Boxes) no inicio do clique
+     * e aplica todas as deducoes em lote ao final, serializando cada Shulker Box no maximo 1 vez.
+     */
+    private final class SupplyBatchTracker {
+        private final Map<Material, Integer> available = new EnumMap<>(Material.class);
+        private final Map<Material, Integer> consumed = new EnumMap<>(Material.class);
+
+        SupplyBatchTracker(Player player) {
+            PlayerInventory inv = player.getInventory();
+            ItemStack off = inv.getItemInOffHand();
+            if (off != null && off.getAmount() > 0 && !off.getType().isAir()) {
+                available.merge(off.getType(), off.getAmount(), Integer::sum);
+            }
+            for (ItemStack item : inv.getStorageContents()) {
+                if (item == null || item.getAmount() <= 0 || item.getType().isAir()) continue;
+                available.merge(item.getType(), item.getAmount(), Integer::sum);
+                if (item.hasItemMeta() && item.getItemMeta() instanceof BlockStateMeta bsm
+                        && bsm.getBlockState() instanceof ShulkerBox shulker) {
+                    for (ItemStack content : shulker.getInventory().getContents()) {
+                        if (content != null && content.getAmount() > 0 && !content.getType().isAir()) {
+                            available.merge(content.getType(), content.getAmount(), Integer::sum);
+                        }
+                    }
+                }
+            }
+        }
+
+        boolean hasExact(Material mat) {
+            return available.getOrDefault(mat, 0) > 0;
+        }
+
+        Material findSimilar(Material target) {
+            for (Set<Material> group : SIMILAR_GROUPS) {
+                if (group.contains(target)) {
+                    for (Material candidate : group) {
+                        if (hasExact(candidate)) {
+                            return candidate;
+                        }
+                    }
+                }
+            }
+            return null;
+        }
+
+        boolean reserveOne(Material mat) {
+            int rem = available.getOrDefault(mat, 0);
+            if (rem <= 0) {
+                return false;
+            }
+            available.put(mat, rem - 1);
+            consumed.merge(mat, 1, Integer::sum);
+            return true;
+        }
+
+        void commitToInventory(Player player) {
+            if (consumed.isEmpty()) {
+                return;
+            }
+            PlayerInventory inv = player.getInventory();
+            Map<Material, Integer> remaining = new EnumMap<>(consumed);
+
+            // 1. Deduz da mao secundaria primeiro
+            ItemStack off = inv.getItemInOffHand();
+            if (off != null && !off.getType().isAir()) {
+                int need = remaining.getOrDefault(off.getType(), 0);
+                if (need > 0) {
+                    int take = Math.min(need, off.getAmount());
+                    off.setAmount(off.getAmount() - take);
+                    inv.setItemInOffHand(off.getAmount() > 0 ? off : null);
+                    if (need == take) remaining.remove(off.getType());
+                    else remaining.put(off.getType(), need - take);
+                }
+            }
+
+            if (remaining.isEmpty()) {
+                return;
+            }
+
+            // 2. Deduz dos slots normais do inventario (0..35)
+            ItemStack[] contents = inv.getStorageContents();
+            for (int i = 0; i < contents.length && !remaining.isEmpty(); i++) {
+                ItemStack item = contents[i];
+                if (item == null || item.getType().isAir()) continue;
+                int need = remaining.getOrDefault(item.getType(), 0);
+                if (need > 0) {
+                    int take = Math.min(need, item.getAmount());
+                    item.setAmount(item.getAmount() - take);
+                    inv.setItem(i, item.getAmount() > 0 ? item : null);
+                    if (need == take) remaining.remove(item.getType());
+                    else remaining.put(item.getType(), need - take);
+                }
+            }
+
+            if (remaining.isEmpty()) {
+                return;
+            }
+
+            // 3. Deduz em lote de cada Shulker Box (re-serializa cada Shulker no maximo 1 vez!)
+            for (int i = 0; i < contents.length && !remaining.isEmpty(); i++) {
+                ItemStack item = contents[i];
+                if (item == null || !item.hasItemMeta()) continue;
+                if (!(item.getItemMeta() instanceof BlockStateMeta bsm)) continue;
+                if (!(bsm.getBlockState() instanceof ShulkerBox shulker)) continue;
+
+                Inventory sInv = shulker.getInventory();
+                ItemStack[] sContents = sInv.getContents();
+                boolean modifiedShulker = false;
+                for (int j = 0; j < sContents.length && !remaining.isEmpty(); j++) {
+                    ItemStack sItem = sContents[j];
+                    if (sItem == null || sItem.getType().isAir()) continue;
+                    int need = remaining.getOrDefault(sItem.getType(), 0);
+                    if (need > 0) {
+                        int take = Math.min(need, sItem.getAmount());
+                        sItem.setAmount(sItem.getAmount() - take);
+                        sInv.setItem(j, sItem.getAmount() > 0 ? sItem : null);
+                        modifiedShulker = true;
+                        if (need == take) remaining.remove(sItem.getType());
+                        else remaining.put(sItem.getType(), need - take);
+                    }
+                }
+                if (modifiedShulker) {
+                    bsm.setBlockState(shulker);
+                    item.setItemMeta(bsm);
+                    inv.setItem(i, item);
+                }
+            }
+        }
     }
 
     private boolean hasBlockInSupply(Player player, Material target, MatchOption matchOpt) {
@@ -1241,6 +1420,12 @@ public class ConstructionWandPlugin extends JavaPlugin implements Listener, Comm
                     int materialsUsed = Math.min(second.getAmount(), (int) Math.ceil((double) missing / repairPerMaterial));
 
                     if (materialsUsed > 0) {
+                        int xpCost = Math.max(1, materialsUsed * 2);
+                        if (player.getGameMode() != GameMode.CREATIVE && player.getLevel() < xpCost) {
+                            player.sendMessage(ChatColor.RED + "Você precisa de " + xpCost + " nível(is) de XP para reparar esta varinha!");
+                            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
+                            return;
+                        }
                         ItemStack cursor = event.getCursor();
                         if (cursor != null && !cursor.getType().isAir()) {
                             return;
@@ -1253,6 +1438,9 @@ public class ConstructionWandPlugin extends JavaPlugin implements Listener, Comm
                             player.setItemOnCursor(result.clone());
                         }
 
+                        if (player.getGameMode() != GameMode.CREATIVE) {
+                            player.setLevel(Math.max(0, player.getLevel() - xpCost));
+                        }
                         anvil.setFirstItem(null);
                         if (second.getAmount() > materialsUsed) {
                             second.setAmount(second.getAmount() - materialsUsed);

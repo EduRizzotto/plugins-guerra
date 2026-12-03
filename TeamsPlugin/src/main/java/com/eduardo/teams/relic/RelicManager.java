@@ -5,6 +5,7 @@ import com.eduardo.teams.compass.EventCompassManager;
 import com.eduardo.teams.compass.EventCompassManager.CompassEventType;
 import com.eduardo.teams.manager.TeamManager;
 import com.eduardo.teams.model.Team;
+import com.eduardo.teams.util.EventItemProtectionUtil;
 import com.eduardo.teams.util.XaeroWaypointUtil;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -356,10 +357,36 @@ public class RelicManager {
     }
 
     /**
+     * Valida se a entidade Item no chao e exatamente a Reliquia ativa do evento atual
+     * (bloqueia reuso de reliquias antigas ou duplicadas).
+     */
+    public boolean isActiveDroppedRelicEntity(UUID entityId) {
+        return state != RelicState.IDLE
+                && carrierId == null
+                && droppedItemEntityId != null
+                && droppedItemEntityId.equals(entityId);
+    }
+
+    public boolean hasValidTeam(Player player) {
+        return player != null && teamManager.getPlayerTeam(player.getUniqueId()) != null;
+    }
+
+    /**
      * Chamado quando um jogador pega a Reliquia do chao.
      */
     public void handleCarrierPickup(Player newCarrier) {
-        if (state == RelicState.IDLE || newCarrier == null) {
+        if (state == RelicState.IDLE || newCarrier == null || !newCarrier.isOnline() || newCarrier.isDead()) {
+            return;
+        }
+        if (carrierId != null && !carrierId.equals(newCarrier.getUniqueId())) {
+            removeRelicFromInventory(newCarrier);
+            return;
+        }
+        if (teamManager.getPlayerTeam(newCarrier.getUniqueId()) == null) {
+            removeRelicFromInventory(newCarrier);
+            if (lastKnownLocation != null) {
+                dropRelicEntityAt(lastKnownLocation);
+            }
             return;
         }
 
@@ -682,8 +709,12 @@ public class RelicManager {
                 inv.setItem(i, null);
             }
         }
-        if (isRelicItem(player.getItemOnCursor())) {
+        EventItemProtectionUtil.stripMatchingFromBundlesInInventory(inv, this::isRelicItem);
+        ItemStack cursor = player.getItemOnCursor();
+        if (isRelicItem(cursor)) {
             player.setItemOnCursor(null);
+        } else if (EventItemProtectionUtil.stripMatchingFromBundleStack(cursor, this::isRelicItem)) {
+            player.setItemOnCursor(cursor);
         }
     }
 

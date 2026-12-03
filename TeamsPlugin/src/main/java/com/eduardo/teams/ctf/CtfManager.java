@@ -7,6 +7,7 @@ import com.eduardo.teams.compass.EventCompassManager;
 import com.eduardo.teams.compass.EventCompassManager.CompassEventType;
 import com.eduardo.teams.manager.TeamManager;
 import com.eduardo.teams.model.Team;
+import com.eduardo.teams.util.EventItemProtectionUtil;
 import net.kyori.adventure.bossbar.BossBar;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -1182,6 +1183,9 @@ public class CtfManager {
 
         removeFlagBlockFromBase(flag);
         player.getInventory().addItem(createFlagItem(flag));
+        if (player.isGliding()) {
+            player.setGliding(false);
+        }
         player.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 60, 0, false, false, true));
 
         Team victimTeam = teamManager.getTeamByName(flag.getTeamKey());
@@ -1435,6 +1439,9 @@ public class CtfManager {
         flag.pickedUpInsideOwnBase = isOwnerTeam && ownBase.contains(player.getLocation());
 
         player.getInventory().addItem(createFlagItem(flag));
+        if (player.isGliding()) {
+            player.setGliding(false);
+        }
         player.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 60, 0, false, false, true));
 
         Team victimTeam = teamManager.getTeamByName(flag.getTeamKey());
@@ -1477,26 +1484,44 @@ public class CtfManager {
         }
     }
 
+    /**
+     * Valida se a entidade Item no chao corresponde a bandeira oficialmente dropada no CTF ativo
+     * (bloqueia reuso de bandeiras antigas ou duplicadas).
+     */
+    public boolean isActiveDroppedFlagEntity(UUID entityId, String flagTeamKey) {
+        if (!active || entityId == null || flagTeamKey == null) {
+            return false;
+        }
+        TeamFlag flag = flagsByTeamKey.get(flagTeamKey.toLowerCase(Locale.ROOT));
+        return flag != null
+                && flag.status == FlagStatus.DROPPED
+                && flag.droppedItemEntityId != null
+                && flag.droppedItemEntityId.equals(entityId);
+    }
+
     public void removeFlagItemFromPlayer(Player player, String flagTeamKey) {
         if (player == null) {
             return;
         }
+        java.util.function.Predicate<ItemStack> matcher = item -> {
+            if (!isCtfFlagItem(item)) {
+                return false;
+            }
+            String key = getFlagTeamKeyFromItem(item);
+            return flagTeamKey == null || (key != null && key.equalsIgnoreCase(flagTeamKey));
+        };
         PlayerInventory inv = player.getInventory();
         for (int i = 0; i < inv.getSize(); i++) {
-            ItemStack item = inv.getItem(i);
-            if (isCtfFlagItem(item)) {
-                String key = getFlagTeamKeyFromItem(item);
-                if (flagTeamKey == null || (key != null && key.equalsIgnoreCase(flagTeamKey))) {
-                    inv.setItem(i, null);
-                }
+            if (matcher.test(inv.getItem(i))) {
+                inv.setItem(i, null);
             }
         }
+        EventItemProtectionUtil.stripMatchingFromBundlesInInventory(inv, matcher);
         ItemStack cursor = player.getItemOnCursor();
-        if (isCtfFlagItem(cursor)) {
-            String key = getFlagTeamKeyFromItem(cursor);
-            if (flagTeamKey == null || (key != null && key.equalsIgnoreCase(flagTeamKey))) {
-                player.setItemOnCursor(null);
-            }
+        if (matcher.test(cursor)) {
+            player.setItemOnCursor(null);
+        } else if (EventItemProtectionUtil.stripMatchingFromBundleStack(cursor, matcher)) {
+            player.setItemOnCursor(cursor);
         }
     }
 

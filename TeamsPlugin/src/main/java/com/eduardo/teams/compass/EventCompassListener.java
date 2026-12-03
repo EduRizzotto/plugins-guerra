@@ -1,19 +1,24 @@
 package com.eduardo.teams.compass;
 
+import com.eduardo.teams.util.EventItemProtectionUtil;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.inventory.PrepareItemCraftEvent;
+import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 
@@ -33,7 +38,7 @@ public class EventCompassListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onDropCompass(PlayerDropItemEvent event) {
-        if (compassManager.isEventCompass(event.getItemDrop().getItemStack())) {
+        if (EventItemProtectionUtil.matchesOrContainedInBundle(event.getItemDrop().getItemStack(), compassManager::isEventCompass)) {
             event.setCancelled(true);
             event.getPlayer().sendActionBar(
                     Component.text("🧭 Esta bússola pertence ao evento ativo e some sozinha quando ele acabar!", NamedTextColor.YELLOW)
@@ -41,15 +46,26 @@ public class EventCompassListener implements Listener {
         }
     }
 
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onSwapHandCompass(PlayerSwapHandItemsEvent event) {
+        if (EventItemProtectionUtil.matchesOrContainedInBundle(event.getMainHandItem(), compassManager::isEventCompass)
+                || EventItemProtectionUtil.matchesOrContainedInBundle(event.getOffHandItem(), compassManager::isEventCompass)) {
+            event.setCancelled(true);
+            event.getPlayer().sendActionBar(
+                    Component.text("🧭 Você não pode mover a bússola do evento com a tecla F!", NamedTextColor.YELLOW)
+            );
+        }
+    }
+
     @EventHandler(priority = EventPriority.HIGH)
     public void onPlayerDeath(PlayerDeathEvent event) {
-        event.getDrops().removeIf(compassManager::isEventCompass);
+        EventItemProtectionUtil.stripMatchingFromDrops(event.getDrops(), compassManager::isEventCompass);
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onPrepareCraft(PrepareItemCraftEvent event) {
         for (ItemStack item : event.getInventory().getMatrix()) {
-            if (compassManager.isEventCompass(item)) {
+            if (EventItemProtectionUtil.matchesOrContainedInBundle(item, compassManager::isEventCompass)) {
                 event.getInventory().setResult(null);
                 return;
             }
@@ -58,6 +74,21 @@ public class EventCompassListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onInventoryClick(InventoryClickEvent event) {
+        if (EventItemProtectionUtil.isOffhandSwapInvolvingEventItem(event, compassManager::isEventCompass)) {
+            event.setCancelled(true);
+            if (event.getWhoClicked() instanceof Player p) {
+                p.sendActionBar(Component.text("🧭 Você não pode mover a bússola do evento com a tecla F!", NamedTextColor.YELLOW));
+            }
+            return;
+        }
+        if (EventItemProtectionUtil.isBundleInteractionWithEventItem(event, compassManager::isEventCompass)) {
+            event.setCancelled(true);
+            if (event.getWhoClicked() instanceof Player p) {
+                p.sendActionBar(Component.text("🧭 A bússola do evento não pode ser colocada em Trouxas (Bundles)!", NamedTextColor.YELLOW));
+            }
+            return;
+        }
+
         Inventory top = event.getView().getTopInventory();
         ItemStack current = event.getCurrentItem();
         ItemStack cursor = event.getCursor();
@@ -65,9 +96,9 @@ public class EventCompassListener implements Listener {
                 ? p.getInventory().getItem(event.getHotbarButton())
                 : null;
 
-        boolean involvesCompass = compassManager.isEventCompass(current)
-                || compassManager.isEventCompass(cursor)
-                || compassManager.isEventCompass(hotbar);
+        boolean involvesCompass = EventItemProtectionUtil.matchesOrContainedInBundle(current, compassManager::isEventCompass)
+                || EventItemProtectionUtil.matchesOrContainedInBundle(cursor, compassManager::isEventCompass)
+                || EventItemProtectionUtil.matchesOrContainedInBundle(hotbar, compassManager::isEventCompass);
 
         if (!involvesCompass) {
             return;
@@ -87,7 +118,7 @@ public class EventCompassListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onInventoryDrag(InventoryDragEvent event) {
-        if (!compassManager.isEventCompass(event.getOldCursor())) {
+        if (!EventItemProtectionUtil.matchesOrContainedInBundle(event.getOldCursor(), compassManager::isEventCompass)) {
             return;
         }
         Inventory top = event.getView().getTopInventory();
@@ -107,8 +138,29 @@ public class EventCompassListener implements Listener {
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onInteractEntity(PlayerInteractEntityEvent event) {
         Player player = event.getPlayer();
-        if (compassManager.isEventCompass(player.getInventory().getItem(event.getHand()))) {
+        if (EventItemProtectionUtil.matchesOrContainedInBundle(player.getInventory().getItem(event.getHand()), compassManager::isEventCompass)) {
             event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onArmorStandManipulate(PlayerArmorStandManipulateEvent event) {
+        if (EventItemProtectionUtil.matchesOrContainedInBundle(event.getPlayerItem(), compassManager::isEventCompass)
+                || EventItemProtectionUtil.matchesOrContainedInBundle(event.getArmorStandItem(), compassManager::isEventCompass)) {
+            event.setCancelled(true);
+            event.getPlayer().sendActionBar(Component.text("🧭 A bússola do evento não pode ser colocada em Suportes de Armadura!", NamedTextColor.YELLOW));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onInteractDirectInsertBlock(PlayerInteractEvent event) {
+        if (event.getAction() != Action.RIGHT_CLICK_BLOCK) {
+            return;
+        }
+        if (EventItemProtectionUtil.isDirectInsertBlock(event.getClickedBlock())
+                && EventItemProtectionUtil.matchesOrContainedInBundle(event.getItem(), compassManager::isEventCompass)) {
+            event.setCancelled(true);
+            event.getPlayer().sendActionBar(Component.text("🧭 A bússola do evento não pode ser guardada em Vasos Decorados!", NamedTextColor.YELLOW));
         }
     }
 

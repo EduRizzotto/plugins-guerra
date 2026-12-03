@@ -81,6 +81,14 @@ public class AirDropListener implements Listener {
             return;
         }
 
+        if (teamManager.getPlayerTeam(player.getUniqueId()) == null) {
+            event.setCancelled(true);
+            event.setUseInteractedBlock(Event.Result.DENY);
+            event.setUseItemInHand(Event.Result.DENY);
+            player.sendActionBar(Component.text("📦 Você precisa pertencer a um time (/team) para abrir o AirDrop!", NamedTextColor.RED));
+            return;
+        }
+
         announceOpenIfNeeded(player, drop);
     }
 
@@ -111,6 +119,11 @@ public class AirDropListener implements Listener {
         }
 
         if (event.getPlayer() instanceof Player player) {
+            if (teamManager.getPlayerTeam(player.getUniqueId()) == null) {
+                event.setCancelled(true);
+                player.sendActionBar(Component.text("📦 Você precisa pertencer a um time (/team) para abrir o AirDrop!", NamedTextColor.RED));
+                return;
+            }
             announceOpenIfNeeded(player, drop);
         }
     }
@@ -193,6 +206,15 @@ public class AirDropListener implements Listener {
             );
             return;
         }
+
+        if (teamManager.getPlayerTeam(event.getPlayer().getUniqueId()) == null) {
+            event.setCancelled(true);
+            event.getPlayer().sendActionBar(Component.text("📦 Você precisa pertencer a um time (/team) para saquear o AirDrop!", NamedTextColor.RED));
+            return;
+        }
+
+        // Garante que quebrar o bau destrancado no machado tambem contabiliza os +15 pts e a quest
+        announceOpenIfNeeded(event.getPlayer(), drop);
 
         // Se ja estava destrancado e alguem quebrou, remove o holograma (os itens dropam normalmente no chao)
         airDropManager.removeAirDrop(drop, false);
