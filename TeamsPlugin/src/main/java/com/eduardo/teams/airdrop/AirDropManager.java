@@ -1,10 +1,13 @@
 package com.eduardo.teams.airdrop;
 
 import com.eduardo.teams.TeamsPlugin;
+import com.eduardo.teams.base.BaseManager;
 import com.eduardo.teams.compass.EventCompassManager;
 import com.eduardo.teams.compass.EventCompassManager.CompassEventType;
 import com.eduardo.teams.horn.TrackerHornManager;
 import com.eduardo.teams.util.XaeroWaypointUtil;
+import com.eduardo.teams.zone.ZoneManager;
+import net.kyori.adventure.bossbar.BossBar;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -51,6 +54,13 @@ public class AirDropManager {
     public static final int DESPAWN_AFTER_UNLOCK_SECONDS = 900; // 15 minutos apos destrancar
     public static final int MIN_RADIUS = 150;
     public static final int MAX_RADIUS = 1000;
+
+    public static final int DEFAULT_STORM_COUNT = 5;
+    public static final int DEFAULT_STORM_INTERVAL_SECONDS = 30;
+    public static final int MIN_STORM_COUNT = 2;
+    public static final int MAX_STORM_COUNT = 15;
+    public static final int MIN_STORM_INTERVAL_SECONDS = 5;
+    public static final int MAX_STORM_INTERVAL_SECONDS = 120;
 
     public static class ActiveAirDrop {
         private final Location blockLocation;
@@ -121,9 +131,20 @@ public class AirDropManager {
     private final TeamsPlugin plugin;
     private final TrackerHornManager trackerHornManager;
     private EventCompassManager compassManager;
+    private ZoneManager zoneManager;
+    private BaseManager baseManager;
     private final Map<Location, ActiveAirDrop> activeDrops = new HashMap<>();
     private BukkitTask tickTask;
     private BukkitTask hourlyTask;
+
+    // Estado do evento Chuva de AirDrops (varios airdrops seguidos)
+    private boolean stormActive = false;
+    private World stormWorld;
+    private int stormTotalDrops = 0;
+    private int stormDroppedCount = 0;
+    private int stormIntervalSeconds = DEFAULT_STORM_INTERVAL_SECONDS;
+    private int stormSecondsUntilNext = 0;
+    private BossBar stormBossBar;
 
     public AirDropManager(TeamsPlugin plugin, TrackerHornManager trackerHornManager) {
         this.plugin = plugin;
@@ -133,6 +154,14 @@ public class AirDropManager {
 
     public void setCompassManager(EventCompassManager compassManager) {
         this.compassManager = compassManager;
+    }
+
+    public void setZoneManager(ZoneManager zoneManager) {
+        this.zoneManager = zoneManager;
+    }
+
+    public void setBaseManager(BaseManager baseManager) {
+        this.baseManager = baseManager;
     }
 
     private void startSchedulers() {
@@ -152,6 +181,7 @@ public class AirDropManager {
     }
 
     public void shutdown() {
+        stopAirDropStorm(false);
         if (tickTask != null) {
             tickTask.cancel();
             tickTask = null;
@@ -161,6 +191,242 @@ public class AirDropManager {
             hourlyTask = null;
         }
         clearAllDrops();
+    }
+
+    public boolean isStormActive() {
+        return stormActive;
+    }
+
+    public String getStormStatusSummary() {
+        if (!stormActive) {
+            return "Nenhuma Chuva de AirDrops ativa no momento. (AirDrops ativos no mapa: " + activeDrops.size() + ")";
+        }
+        return "Chuva de AirDrops em andamento: " + stormDroppedCount + "/" + stormTotalDrops
+                + " caídos | Próximo em: " + stormSecondsUntilNext + "s | Ativos no mapa: " + activeDrops.size();
+    }
+
+    /**
+     * Inicia o evento Chuva de AirDrops: derruba varios AirDrops em sequencia no Overworld.
+     */
+    public boolean startAirDropStorm(World world, int totalDrops, int intervalSeconds) {
+        World targetWorld = (world != null && world.getEnvironment() == World.Environment.NORMAL)
+                ? world
+                : getDefaultOverworld();
+        if (targetWorld == null) {
+            return false;
+        }
+
+        if (stormActive) {
+            stopAirDropStorm(false);
+        }
+
+        int clampedTotal = Math.max(MIN_STORM_COUNT, Math.min(MAX_STORM_COUNT, totalDrops));
+        int clampedInterval = Math.max(MIN_STORM_INTERVAL_SECONDS, Math.min(MAX_STORM_INTERVAL_SECONDS, intervalSeconds));
+
+        this.stormWorld = targetWorld;
+        this.stormTotalDrops = clampedTotal;
+        this.stormDroppedCount = 0;
+        this.stormIntervalSeconds = clampedInterval;
+        this.stormSecondsUntilNext = 0;
+        this.stormActive = true;
+
+        this.stormBossBar = BossBar.bossBar(
+                buildStormBossBarTitle(),
+                1.0f,
+                BossBar.Color.YELLOW,
+                BossBar.Overlay.NOTCHED_10
+        );
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            p.showBossBar(this.stormBossBar);
+        }
+
+        Bukkit.broadcast(Component.empty());
+        Bukkit.broadcast(Component.text("========================================", NamedTextColor.GOLD, TextDecoration.BOLD));
+        Bukkit.broadcast(Component.text(" 📦 CHUVA DE AIRDROPS INICIADA!", NamedTextColor.YELLOW, TextDecoration.BOLD));
+        Bukkit.broadcast(Component.text(" 🪂 Serão ", NamedTextColor.GRAY)
+                .append(Component.text(clampedTotal + " Caixas de Suprimentos", NamedTextColor.AQUA, TextDecoration.BOLD))
+                .append(Component.text(" caindo em sequência (1 a cada " + clampedInterval + "s)!", NamedTextColor.GRAY)));
+        Bukkit.broadcast(Component.text(" 🧭 Sua bússola aponta sempre para o AirDrop mais próximo!", NamedTextColor.WHITE));
+        Bukkit.broadcast(Component.text("========================================", NamedTextColor.GOLD, TextDecoration.BOLD));
+        Bukkit.broadcast(Component.empty());
+
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            p.playSound(p.getLocation(), Sound.EVENT_RAID_HORN, SoundCategory.RECORDS, 0.9f, 1.15f);
+        }
+
+        // Primeiro AirDrop cai imediatamente
+        triggerNextStormDrop();
+        return true;
+    }
+
+    public void stopAirDropStorm(boolean announce) {
+        if (!stormActive) {
+            return;
+        }
+        this.stormActive = false;
+        if (stormBossBar != null) {
+            for (Player p : Bukkit.getOnlinePlayers()) {
+                p.hideBossBar(stormBossBar);
+            }
+            stormBossBar = null;
+        }
+        if (announce) {
+            Bukkit.broadcast(Component.text("📦 [Chuva de AirDrops] ", NamedTextColor.GOLD, TextDecoration.BOLD)
+                    .append(Component.text("A sequência de AirDrops foi interrompida por um administrador.", NamedTextColor.YELLOW)));
+        }
+    }
+
+    public void handlePlayerJoin(Player player) {
+        if (stormActive && stormBossBar != null && player != null) {
+            player.showBossBar(stormBossBar);
+        }
+    }
+
+    private void tickStorm() {
+        if (!stormActive) {
+            return;
+        }
+        if (stormDroppedCount >= stormTotalDrops) {
+            finishAirDropStorm();
+            return;
+        }
+        if (stormSecondsUntilNext > 0) {
+            stormSecondsUntilNext--;
+        }
+        if (stormSecondsUntilNext <= 0) {
+            triggerNextStormDrop();
+        }
+        updateStormBossBar();
+    }
+
+    private void triggerNextStormDrop() {
+        if (!stormActive || stormWorld == null) {
+            return;
+        }
+        stormDroppedCount++;
+        final int waveNumber = stormDroppedCount;
+        final int totalWaves = stormTotalDrops;
+        stormSecondsUntilNext = stormIntervalSeconds;
+        updateStormBossBar();
+
+        spawnRandomAirDropAsync(stormWorld, 0, drop -> {
+            if (drop != null) {
+                Bukkit.broadcast(Component.text("📦 [Chuva de AirDrops " + waveNumber + "/" + totalWaves + "] ", NamedTextColor.GOLD, TextDecoration.BOLD)
+                        .append(Component.text("Caixa #" + waveNumber + " caiu em ", NamedTextColor.YELLOW))
+                        .append(Component.text(formatCoords(drop.getBlockLocation()), NamedTextColor.AQUA, TextDecoration.BOLD))
+                        .append(Component.text("!", NamedTextColor.YELLOW)));
+            }
+            if (stormActive && waveNumber >= totalWaves) {
+                finishAirDropStorm();
+            }
+        });
+    }
+
+    private void finishAirDropStorm() {
+        if (!stormActive) {
+            return;
+        }
+        int total = stormTotalDrops;
+        this.stormActive = false;
+        if (stormBossBar != null) {
+            for (Player p : Bukkit.getOnlinePlayers()) {
+                p.hideBossBar(stormBossBar);
+            }
+            stormBossBar = null;
+        }
+        Bukkit.broadcast(Component.text("📦 [Chuva de AirDrops] ", NamedTextColor.GOLD, TextDecoration.BOLD)
+                .append(Component.text("Todos os " + total + " AirDrops da chuva já caíram! Corram para saquear as caixas!", NamedTextColor.GREEN)));
+    }
+
+    private void updateStormBossBar() {
+        if (stormBossBar == null) {
+            return;
+        }
+        stormBossBar.name(buildStormBossBarTitle());
+        float progress = stormTotalDrops > 0
+                ? Math.max(0.0f, Math.min(1.0f, (float) stormDroppedCount / (float) stormTotalDrops))
+                : 1.0f;
+        stormBossBar.progress(progress);
+    }
+
+    private Component buildStormBossBarTitle() {
+        int remainingDrops = Math.max(0, stormTotalDrops - stormDroppedCount);
+        if (remainingDrops <= 0) {
+            return Component.text("📦 CHUVA DE AIRDROPS [" + stormDroppedCount + "/" + stormTotalDrops + "] — Finalizando...", NamedTextColor.GOLD, TextDecoration.BOLD);
+        }
+        return Component.text("📦 CHUVA DE AIRDROPS ", NamedTextColor.GOLD, TextDecoration.BOLD)
+                .append(Component.text("[" + stormDroppedCount + "/" + stormTotalDrops + "] ", NamedTextColor.YELLOW, TextDecoration.BOLD))
+                .append(Component.text("| Próximo em: " + stormSecondsUntilNext + "s", NamedTextColor.WHITE));
+    }
+
+    private void spawnRandomAirDropAsync(World world, int attempt, java.util.function.Consumer<ActiveAirDrop> callback) {
+        if (!plugin.isEnabled() || world == null) {
+            return;
+        }
+        Location center = world.getSpawnLocation();
+        ThreadLocalRandom rng = ThreadLocalRandom.current();
+
+        int x = center.getBlockX() + 180 + (attempt * 25);
+        int z = center.getBlockZ() + 180;
+
+        if (attempt < 20) {
+            for (int tries = 0; tries < 25; tries++) {
+                double angle = rng.nextDouble(0, Math.PI * 2);
+                double dist = rng.nextDouble(MIN_RADIUS, MAX_RADIUS);
+                int candX = center.getBlockX() + (int) Math.round(Math.cos(angle) * dist);
+                int candZ = center.getBlockZ() + (int) Math.round(Math.sin(angle) * dist);
+                if (isUnsafeForAirDrop(world, candX, candZ)) {
+                    continue;
+                }
+                x = candX;
+                z = candZ;
+                break;
+            }
+        }
+
+        final int fx = x;
+        final int fz = z;
+        world.getChunkAtAsync(fx >> 4, fz >> 4).thenAccept(chunk -> {
+            if (!plugin.isEnabled()) {
+                return;
+            }
+            Block highest = world.getHighestBlockAt(fx, fz);
+            Material surfaceType = highest.getType();
+            if ((surfaceType == Material.WATER || surfaceType == Material.LAVA || surfaceType.isAir()) && attempt < 20) {
+                spawnRandomAirDropAsync(world, attempt + 1, callback);
+                return;
+            }
+            Location chosen = highest.getLocation().add(0, 1, 0).toBlockLocation();
+            ActiveAirDrop drop = spawnAirDropAt(chosen);
+            if (callback != null) {
+                callback.accept(drop);
+            }
+        });
+    }
+
+    private boolean isUnsafeForAirDrop(World world, int x, int z) {
+        Location probe = new Location(world, x, 64, z);
+        if (zoneManager != null && (zoneManager.isBuildProtected(probe) || zoneManager.isPvpBlocked(probe))) {
+            return true;
+        }
+        if (baseManager != null) {
+            for (BaseManager.TeamBase base : baseManager.getAllBases()) {
+                if (world.getName().equalsIgnoreCase(base.getWorldName())) {
+                    if (Math.abs(x - base.getCenterX()) <= BaseManager.BASE_RADIUS + 10
+                            && Math.abs(z - base.getCenterZ()) <= BaseManager.BASE_RADIUS + 10) {
+                        return true;
+                    }
+                }
+            }
+        }
+        for (ActiveAirDrop existing : activeDrops.values()) {
+            Location l = existing.getBlockLocation();
+            if (l.getWorld() != null && l.getWorld().equals(world)
+                    && Math.hypot(x - l.getBlockX(), z - l.getBlockZ()) < 65.0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public int clearAllDrops() {
@@ -300,6 +566,7 @@ public class AirDropManager {
     }
 
     private void tickActiveDrops() {
+        tickStorm();
         if (activeDrops.isEmpty()) {
             return;
         }

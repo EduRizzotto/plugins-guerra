@@ -51,12 +51,18 @@ public class TeamManager {
     private record CombatTag(UUID attackerId, long timestamp) {}
 
     public static final int POINTS_PVP_KILL = 20;
-    public static final int POINTS_PVP_DEATH_LOSS = 10;
+    public static final int POINTS_PVP_DEATH_LOSS = 20;
     public static final int POINTS_AIRDROP_FIRST = 15;
     public static final int POINTS_HUNT_KILL_PREY = 50;
     public static final int POINTS_HUNT_SURVIVE = 40;
     public static final int POINTS_RELIC_WIN = 60;
     public static final int POINTS_KOTH_WIN = 50;
+    public static final int POINTS_CONVOY_WIN = 80;
+    public static final int POINTS_CONVOY_PARTIAL = 30;
+    public static final int POINTS_METEOR_CORE = 3;
+    public static final int POINTS_METEOR_CENTRAL_CORE = 5;
+    public static final int POINTS_SABOTAGE_DETONATE = 75;
+    public static final int POINTS_SABOTAGE_DEFUSE = 38;
     public static final int POINTS_BATTLE_ROYALE_WIN = 500;
 
     private static final long COMBAT_TAG_DURATION_MS = 15_000L;

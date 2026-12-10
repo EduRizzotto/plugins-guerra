@@ -19,7 +19,11 @@ commands:
   airdrop:
     description: Spawna ou gerencia Caixas de Suprimentos (apenas OP/admin).
     aliases: [supplydrop, caixa]
-    usage: /airdrop [aqui|destrancar|limpar]
+    usage: /airdrop [aqui|chuva [qtd] [seg]|pararchuva|destrancar|limpar]
+  airdrops:
+    description: Dispara uma Chuva de AirDrops com varias Caixas de Suprimentos em sequencia (apenas OP/admin).
+    aliases: [chuvaairdrop, airdropstorm, ondaairdrop]
+    usage: /airdrops [iniciar [qtd] [seg] | <qtd> [seg] | status | parar]
   cacada:
     description: Inicia ou controla o evento de Cacada (apenas OP/admin).
     aliases: [hunt]
@@ -100,6 +104,18 @@ commands:
     description: Mostra no chat o ranking de times/clas ou de jogadores PvP.
     aliases: [top]
     usage: /rank <times|jogadores>
+  comboio:
+    description: Inicia ou controla o evento Comboio / Carga Escoltada (apenas OP/admin).
+    aliases: [payload, carga]
+    usage: /comboio [iniciar|aqui|status|parar]
+  meteoros:
+    description: Inicia ou controla o evento Chuva de Meteoros (apenas OP/admin).
+    aliases: [meteoro, chuvademeteoros]
+    usage: /meteoros [iniciar|aqui|proximo|status|parar]
+  sabotagem:
+    description: Inicia ou controla o evento Sabotagem com Bomba em zona neutra e Altar de Detonacao aleatorio (apenas OP/admin).
+    aliases: [sabotage, bomba]
+    usage: /sabotagem [iniciar|aqui|status|parar]
 permissions:
   teams.admin:
     description: Permite pegar e gerenciar as molduras de placar do servidor.

@@ -40,6 +40,9 @@ public class EventCompassManager {
         END_STORM("end_storm", "🧭 Bússola: Tempestade do End", NamedTextColor.LIGHT_PURPLE),
         NETHER_STORM("nether_storm", "🧭 Bússola: Tempestade do Nether", NamedTextColor.RED),
         CTF("ctf", "🧭 Bússola: Capture The Flag", NamedTextColor.GOLD),
+        CONVOY("convoy", "🧭 Bússola: Comboio de Suprimentos", NamedTextColor.GOLD),
+        METEOR_SHOWER("meteor_shower", "🧭 Bússola: Chuva de Meteoros", NamedTextColor.RED),
+        SABOTAGE("sabotage", "🧭 Bússola: Sabotagem", NamedTextColor.RED),
         BATTLE_ROYALE("battle_royale", "🧭 Bússola: Zona Segura (Battle Royale)", NamedTextColor.RED);
 
         private final String id;

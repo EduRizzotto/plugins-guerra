@@ -32,6 +32,7 @@ import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryMoveItemEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 
@@ -55,6 +56,11 @@ public class AirDropListener implements Listener {
 
     public void setQuestManager(QuestManager questManager) {
         this.questManager = questManager;
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerJoin(PlayerJoinEvent event) {
+        airDropManager.handlePlayerJoin(event.getPlayer());
     }
 
     @EventHandler(priority = EventPriority.LOWEST)

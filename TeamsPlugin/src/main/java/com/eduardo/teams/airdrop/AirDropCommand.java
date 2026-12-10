@@ -24,7 +24,7 @@ import java.util.Locale;
  */
 public class AirDropCommand implements CommandExecutor, TabCompleter {
 
-    private static final List<String> SUBCOMMANDS = List.of("aqui", "destrancar", "limpar");
+    private static final List<String> SUBCOMMANDS = List.of("aqui", "chuva", "pararchuva", "destrancar", "limpar");
 
     private final AirDropManager airDropManager;
 
@@ -80,6 +80,40 @@ public class AirDropCommand implements CommandExecutor, TabCompleter {
                     );
                 }
             }
+            case "chuva", "storm", "onda" -> {
+                int count = AirDropManager.DEFAULT_STORM_COUNT;
+                int interval = AirDropManager.DEFAULT_STORM_INTERVAL_SECONDS;
+                if (args.length >= 2) {
+                    try {
+                        count = Integer.parseInt(args[1]);
+                    } catch (NumberFormatException e) {
+                        sender.sendMessage(Component.text("Quantidade invalida! Use um numero de " + AirDropManager.MIN_STORM_COUNT + " a " + AirDropManager.MAX_STORM_COUNT + ".", NamedTextColor.RED));
+                        return true;
+                    }
+                }
+                if (args.length >= 3) {
+                    try {
+                        interval = Integer.parseInt(args[2]);
+                    } catch (NumberFormatException e) {
+                        sender.sendMessage(Component.text("Intervalo invalido! Use um numero em segundos (" + AirDropManager.MIN_STORM_INTERVAL_SECONDS + " a " + AirDropManager.MAX_STORM_INTERVAL_SECONDS + ").", NamedTextColor.RED));
+                        return true;
+                    }
+                }
+                World world = sender instanceof Player p ? p.getWorld() : Bukkit.getWorlds().getFirst();
+                if (airDropManager.startAirDropStorm(world, count, interval)) {
+                    sender.sendMessage(Component.text("📦 Chuva de AirDrops iniciada!", NamedTextColor.GREEN));
+                } else {
+                    sender.sendMessage(Component.text("Nao foi possivel iniciar a Chuva de AirDrops.", NamedTextColor.RED));
+                }
+            }
+            case "pararchuva", "stopstorm" -> {
+                if (!airDropManager.isStormActive()) {
+                    sender.sendMessage(Component.text("Nenhuma Chuva de AirDrops ativa no momento.", NamedTextColor.YELLOW));
+                    return true;
+                }
+                airDropManager.stopAirDropStorm(true);
+                sender.sendMessage(Component.text("📦 Chuva de AirDrops interrompida.", NamedTextColor.GREEN));
+            }
             case "destrancar" -> {
                 var active = airDropManager.getActiveDropsCount().drops();
                 if (active.isEmpty()) {
@@ -106,7 +140,7 @@ public class AirDropCommand implements CommandExecutor, TabCompleter {
                 );
             }
             default -> sender.sendMessage(
-                    Component.text("Uso: /airdrop [aqui|destrancar|limpar] (sem argumentos spawna aleatório)", NamedTextColor.YELLOW)
+                    Component.text("Uso: /airdrop [aqui|chuva [qtd] [seg]|pararchuva|destrancar|limpar] (sem argumentos spawna aleatório)", NamedTextColor.YELLOW)
             );
         }
 

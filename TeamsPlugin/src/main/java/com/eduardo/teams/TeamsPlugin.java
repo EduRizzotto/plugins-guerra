@@ -3,6 +3,7 @@ package com.eduardo.teams;
 import com.eduardo.teams.airdrop.AirDropCommand;
 import com.eduardo.teams.airdrop.AirDropListener;
 import com.eduardo.teams.airdrop.AirDropManager;
+import com.eduardo.teams.airdrop.AirDropStormCommand;
 import com.eduardo.teams.aura.AuraCommand;
 import com.eduardo.teams.aura.AuraGui;
 import com.eduardo.teams.aura.AuraListener;
@@ -21,6 +22,9 @@ import com.eduardo.teams.command.LeaderCommand;
 import com.eduardo.teams.command.TeamCommand;
 import com.eduardo.teams.compass.EventCompassListener;
 import com.eduardo.teams.compass.EventCompassManager;
+import com.eduardo.teams.convoy.ConvoyCommand;
+import com.eduardo.teams.convoy.ConvoyListener;
+import com.eduardo.teams.convoy.ConvoyManager;
 import com.eduardo.teams.ctf.CtfCommand;
 import com.eduardo.teams.ctf.CtfListener;
 import com.eduardo.teams.ctf.CtfManager;
@@ -53,6 +57,9 @@ import com.eduardo.teams.listener.CombatListener;
 import com.eduardo.teams.listener.GuiListener;
 import com.eduardo.teams.listener.PlayerChatAndJoinListener;
 import com.eduardo.teams.manager.TeamManager;
+import com.eduardo.teams.meteor.MeteorShowerCommand;
+import com.eduardo.teams.meteor.MeteorShowerListener;
+import com.eduardo.teams.meteor.MeteorShowerManager;
 import com.eduardo.teams.pvp.PvpCommand;
 import com.eduardo.teams.pvp.PvpManager;
 import com.eduardo.teams.quest.QuestCommand;
@@ -62,6 +69,9 @@ import com.eduardo.teams.quest.QuestManager;
 import com.eduardo.teams.relic.RelicCommand;
 import com.eduardo.teams.relic.RelicListener;
 import com.eduardo.teams.relic.RelicManager;
+import com.eduardo.teams.sabotage.SabotageCommand;
+import com.eduardo.teams.sabotage.SabotageListener;
+import com.eduardo.teams.sabotage.SabotageManager;
 import com.eduardo.teams.voice.TeamVoicechatIntegration;
 import com.eduardo.teams.zone.ZoneCommand;
 import com.eduardo.teams.zone.ZoneListener;
@@ -96,6 +106,9 @@ public final class TeamsPlugin extends JavaPlugin {
     private EndStormManager endStormManager;
     private NetherStormManager netherStormManager;
     private BattleRoyaleManager battleRoyaleManager;
+    private ConvoyManager convoyManager;
+    private MeteorShowerManager meteorShowerManager;
+    private SabotageManager sabotageManager;
     private PvpManager pvpManager;
     private CombatListener combatListener;
 
@@ -156,6 +169,8 @@ public final class TeamsPlugin extends JavaPlugin {
 
         this.baseManager = new BaseManager(this);
         this.teamManager.setBaseManager(this.baseManager);
+        this.airDropManager.setZoneManager(this.zoneManager);
+        this.airDropManager.setBaseManager(this.baseManager);
         BaseCommand baseCommand = new BaseCommand(this.baseManager, this.teamManager);
 
         this.ctfManager = new CtfManager(this, this.teamManager, this.baseManager);
@@ -214,6 +229,13 @@ public final class TeamsPlugin extends JavaPlugin {
         if (airdropCmd != null) {
             airdropCmd.setExecutor(airDropCommand);
             airdropCmd.setTabCompleter(airDropCommand);
+        }
+
+        AirDropStormCommand airDropStormCommand = new AirDropStormCommand(this.airDropManager);
+        PluginCommand airdropsCmd = getCommand("airdrops");
+        if (airdropsCmd != null) {
+            airdropsCmd.setExecutor(airDropStormCommand);
+            airdropsCmd.setTabCompleter(airDropStormCommand);
         }
 
         PluginCommand cacadaCmd = getCommand("cacada");
@@ -334,6 +356,39 @@ public final class TeamsPlugin extends JavaPlugin {
             rankCmd.setTabCompleter(rankCommand);
         }
 
+        this.convoyManager = new ConvoyManager(this, this.teamManager, this.trackerHornManager);
+        this.convoyManager.setCompassManager(this.compassManager);
+        this.convoyManager.setZoneManager(this.zoneManager);
+        this.convoyManager.setBaseManager(this.baseManager);
+        ConvoyCommand convoyCommand = new ConvoyCommand(this.convoyManager);
+        PluginCommand convoyCmd = getCommand("comboio");
+        if (convoyCmd != null) {
+            convoyCmd.setExecutor(convoyCommand);
+            convoyCmd.setTabCompleter(convoyCommand);
+        }
+
+        this.meteorShowerManager = new MeteorShowerManager(this, this.teamManager);
+        this.meteorShowerManager.setCompassManager(this.compassManager);
+        this.meteorShowerManager.setZoneManager(this.zoneManager);
+        this.meteorShowerManager.setBaseManager(this.baseManager);
+        MeteorShowerCommand meteorCommand = new MeteorShowerCommand(this.meteorShowerManager);
+        PluginCommand meteorCmd = getCommand("meteoros");
+        if (meteorCmd != null) {
+            meteorCmd.setExecutor(meteorCommand);
+            meteorCmd.setTabCompleter(meteorCommand);
+        }
+
+        this.sabotageManager = new SabotageManager(this, this.teamManager);
+        this.sabotageManager.setCompassManager(this.compassManager);
+        this.sabotageManager.setZoneManager(this.zoneManager);
+        this.sabotageManager.setBaseManager(this.baseManager);
+        SabotageCommand sabotageCommand = new SabotageCommand(this.sabotageManager);
+        PluginCommand sabotageCmd = getCommand("sabotagem");
+        if (sabotageCmd != null) {
+            sabotageCmd.setExecutor(sabotageCommand);
+            sabotageCmd.setTabCompleter(sabotageCommand);
+        }
+
         TrackerHornListener hornListener = new TrackerHornListener(this.trackerHornManager, this.teamManager);
         hornListener.setQuestManager(this.questManager);
 
@@ -366,6 +421,9 @@ public final class TeamsPlugin extends JavaPlugin {
         pm.registerEvents(new EndStormListener(this.endStormManager), this);
         pm.registerEvents(new NetherStormListener(this.netherStormManager), this);
         pm.registerEvents(new BattleRoyaleListener(this, this.battleRoyaleManager), this);
+        pm.registerEvents(new ConvoyListener(this.convoyManager), this);
+        pm.registerEvents(new MeteorShowerListener(this.meteorShowerManager), this);
+        pm.registerEvents(new SabotageListener(this, this.sabotageManager), this);
         pm.registerEvents(new EventCompassListener(this.compassManager, null), this);
 
         BukkitVoicechatService vcService = getServer().getServicesManager().load(BukkitVoicechatService.class);
@@ -405,6 +463,9 @@ public final class TeamsPlugin extends JavaPlugin {
     public CtfManager getCtfManager() { return this.ctfManager; }
     public DoomManager getDoomManager() { return this.doomManager; }
     public BattleRoyaleManager getBattleRoyaleManager() { return this.battleRoyaleManager; }
+    public ConvoyManager getConvoyManager() { return this.convoyManager; }
+    public MeteorShowerManager getMeteorShowerManager() { return this.meteorShowerManager; }
+    public SabotageManager getSabotageManager() { return this.sabotageManager; }
 
     @Override
     public void onDisable() {
@@ -422,6 +483,15 @@ public final class TeamsPlugin extends JavaPlugin {
         }
         if (this.battleRoyaleManager != null) {
             this.battleRoyaleManager.shutdown();
+        }
+        if (this.convoyManager != null) {
+            this.convoyManager.shutdown();
+        }
+        if (this.meteorShowerManager != null) {
+            this.meteorShowerManager.shutdown();
+        }
+        if (this.sabotageManager != null) {
+            this.sabotageManager.shutdown();
         }
         if (this.doomManager != null) {
             this.doomManager.shutdown();
