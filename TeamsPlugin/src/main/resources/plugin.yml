@@ -16,6 +16,9 @@ commands:
     description: Entrega um Berrante Localizador (apenas OP/admin).
     aliases: [horn]
     usage: /berrante
+  bifrost:
+    description: Entrega o Machado Bifrost para testes (apenas OP/admin; em jogo so dropa em AirDrops).
+    usage: /bifrost
   airdrop:
     description: Spawna ou gerencia Caixas de Suprimentos (apenas OP/admin).
     aliases: [supplydrop, caixa]

@@ -11,6 +11,8 @@ import com.eduardo.teams.aura.AuraManager;
 import com.eduardo.teams.battleroyale.BattleRoyaleCommand;
 import com.eduardo.teams.battleroyale.BattleRoyaleListener;
 import com.eduardo.teams.battleroyale.BattleRoyaleManager;
+import com.eduardo.teams.bifrost.BifrostListener;
+import com.eduardo.teams.bifrost.BifrostManager;
 import com.eduardo.teams.base.BaseCommand;
 import com.eduardo.teams.base.BaseListener;
 import com.eduardo.teams.base.BaseManager;
@@ -90,6 +92,7 @@ public final class TeamsPlugin extends JavaPlugin {
     private TeamManager teamManager;
     private WallBoardManager wallBoardManager;
     private TrackerHornManager trackerHornManager;
+    private BifrostManager bifrostManager;
     private AirDropManager airDropManager;
     private HuntManager huntManager;
     private QuestManager questManager;
@@ -134,7 +137,10 @@ public final class TeamsPlugin extends JavaPlugin {
         this.trackerHornManager = new TrackerHornManager(this);
         this.trackerHornManager.registerRecipe();
 
+        this.bifrostManager = new BifrostManager(this, this.teamManager);
+
         this.airDropManager = new AirDropManager(this, this.trackerHornManager);
+        this.airDropManager.setBifrostManager(this.bifrostManager);
         this.airDropManager.setCompassManager(this.compassManager);
         AirDropCommand airDropCommand = new AirDropCommand(this.airDropManager);
 
@@ -221,6 +227,23 @@ public final class TeamsPlugin extends JavaPlugin {
                 }
                 player.getInventory().addItem(this.trackerHornManager.createHornItem(TrackerHornManager.MAX_USES));
                 player.sendMessage(Component.text("Voce recebeu um Berrante Localizador (10/10)!", NamedTextColor.GREEN));
+                return true;
+            });
+        }
+
+        PluginCommand bifrostCmd = getCommand("bifrost");
+        if (bifrostCmd != null) {
+            bifrostCmd.setExecutor((sender, command, label, args) -> {
+                if (!(sender instanceof Player player)) {
+                    sender.sendMessage(Component.text("Apenas jogadores podem usar este comando.", NamedTextColor.RED));
+                    return true;
+                }
+                if (!player.isOp() && !player.hasPermission("teams.admin")) {
+                    player.sendMessage(Component.text("⚡ Você não tem permissão! O Bifrost só pode ser encontrado com chance rara em AirDrops!", NamedTextColor.RED));
+                    return true;
+                }
+                player.getInventory().addItem(this.bifrostManager.createBifrostItem());
+                player.sendMessage(Component.text("⚡ Você recebeu o Machado Bifrost! (Shift + Botão Direito para salvar posição, segure Botão Direito por 10s para teleportar)", NamedTextColor.AQUA));
                 return true;
             });
         }
@@ -404,6 +427,7 @@ public final class TeamsPlugin extends JavaPlugin {
         pm.registerEvents(new PlayerChatAndJoinListener(this, this.teamManager, teamCommand), this);
         pm.registerEvents(new WallBoardListener(this, this.wallBoardManager), this);
         pm.registerEvents(hornListener, this);
+        pm.registerEvents(new BifrostListener(this.bifrostManager, this.teamManager), this);
         pm.registerEvents(airDropListener, this);
         pm.registerEvents(new HuntListener(this, this.huntManager), this);
         pm.registerEvents(new QuestListener(this.questManager, this.teamManager, questGui, teamGui), this);
@@ -466,6 +490,8 @@ public final class TeamsPlugin extends JavaPlugin {
     public ConvoyManager getConvoyManager() { return this.convoyManager; }
     public MeteorShowerManager getMeteorShowerManager() { return this.meteorShowerManager; }
     public SabotageManager getSabotageManager() { return this.sabotageManager; }
+    public DimensionLockManager getDimensionLockManager() { return this.dimensionLockManager; }
+    public BifrostManager getBifrostManager() { return this.bifrostManager; }
 
     @Override
     public void onDisable() {
@@ -516,6 +542,9 @@ public final class TeamsPlugin extends JavaPlugin {
         }
         if (this.trackerHornManager != null) {
             this.trackerHornManager.unregisterRecipe();
+        }
+        if (this.bifrostManager != null) {
+            this.bifrostManager.shutdown();
         }
         if (this.wallBoardManager != null) {
             this.wallBoardManager.shutdown();

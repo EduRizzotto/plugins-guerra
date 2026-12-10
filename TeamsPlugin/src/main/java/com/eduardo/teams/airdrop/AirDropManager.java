@@ -2,6 +2,7 @@ package com.eduardo.teams.airdrop;
 
 import com.eduardo.teams.TeamsPlugin;
 import com.eduardo.teams.base.BaseManager;
+import com.eduardo.teams.bifrost.BifrostManager;
 import com.eduardo.teams.compass.EventCompassManager;
 import com.eduardo.teams.compass.EventCompassManager.CompassEventType;
 import com.eduardo.teams.horn.TrackerHornManager;
@@ -130,6 +131,7 @@ public class AirDropManager {
 
     private final TeamsPlugin plugin;
     private final TrackerHornManager trackerHornManager;
+    private BifrostManager bifrostManager;
     private EventCompassManager compassManager;
     private ZoneManager zoneManager;
     private BaseManager baseManager;
@@ -154,6 +156,10 @@ public class AirDropManager {
 
     public void setCompassManager(EventCompassManager compassManager) {
         this.compassManager = compassManager;
+    }
+
+    public void setBifrostManager(BifrostManager bifrostManager) {
+        this.bifrostManager = bifrostManager;
     }
 
     public void setZoneManager(ZoneManager zoneManager) {
@@ -874,12 +880,14 @@ public class AirDropManager {
     }
 
     private ItemStack rollRareItem(ThreadLocalRandom rng) {
-        int choice = rng.nextInt(4);
+        int options = (bifrostManager != null) ? 5 : 4;
+        int choice = rng.nextInt(options);
         return switch (choice) {
             case 0 -> trackerHornManager.createHornItem(TrackerHornManager.MAX_USES); // 1x Berrante Localizador (10/10)
             case 1 -> new ItemStack(Material.TOTEM_OF_UNDYING, 1);                    // 1x Totem da Imortalidade
             case 2 -> new ItemStack(Material.NETHERITE_UPGRADE_SMITHING_TEMPLATE, 1); // 1x Molde de Netherita
-            default -> new ItemStack(Material.ANCIENT_DEBRIS, 2);                     // 2x Detritos Ancestrais
+            case 3 -> new ItemStack(Material.ANCIENT_DEBRIS, 2);                      // 2x Detritos Ancestrais
+            default -> bifrostManager.createBifrostItem();                            // 1x Bifrost (Machado de Teleporte)
         };
     }
 
