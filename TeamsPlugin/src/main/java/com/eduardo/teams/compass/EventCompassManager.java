@@ -291,8 +291,11 @@ public class EventCompassManager {
                     type == CompassEventType.CTF
                             ? Component.text("🖱 Clique Direito: Trocar alvo (Bases / Portadores)", NamedTextColor.GOLD)
                                     .decoration(TextDecoration.ITALIC, false)
-                            : Component.text("Desaparece quando o evento terminar.", NamedTextColor.DARK_GRAY)
-                                    .decoration(TextDecoration.ITALIC, false)
+                            : (type == CompassEventType.METEOR_SHOWER
+                                    ? Component.text("🖱 Clique Direito: Trocar alvo (Meteoros)", NamedTextColor.GOLD)
+                                            .decoration(TextDecoration.ITALIC, false)
+                                    : Component.text("Desaparece quando o evento terminar.", NamedTextColor.DARK_GRAY)
+                                            .decoration(TextDecoration.ITALIC, false))
             ));
 
             stack.setItemMeta(meta);

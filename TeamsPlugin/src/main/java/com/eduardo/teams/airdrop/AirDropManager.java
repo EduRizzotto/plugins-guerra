@@ -869,25 +869,25 @@ public class AirDropManager {
     }
 
     private ItemStack rollUncommonItem(ThreadLocalRandom rng) {
-        int choice = rng.nextInt(5);
+        int options = (bifrostManager != null) ? 6 : 5;
+        int choice = rng.nextInt(options);
         return switch (choice) {
             case 0 -> new ItemStack(Material.DIAMOND, rng.nextInt(2, 6));          // 2-5 Diamantes
             case 1 -> new ItemStack(Material.GOLDEN_APPLE, rng.nextInt(1, 3));     // 1-2 Macas Douradas
             case 2 -> new ItemStack(Material.EXPERIENCE_BOTTLE, rng.nextInt(8, 17)); // 8-16 Frascos de XP
             case 3 -> createRandomSplashPotion(rng);                               // 1 Pocao Arremessavel
-            default -> createRandomEnchantedBook(rng);                             // 1 Livro Encantado
+            case 4 -> createRandomEnchantedBook(rng);                              // 1 Livro Encantado
+            default -> bifrostManager.createBifrostItem();                         // 1x Bifrost (Machado de Teleporte)
         };
     }
 
     private ItemStack rollRareItem(ThreadLocalRandom rng) {
-        int options = (bifrostManager != null) ? 5 : 4;
-        int choice = rng.nextInt(options);
+        int choice = rng.nextInt(4);
         return switch (choice) {
             case 0 -> trackerHornManager.createHornItem(TrackerHornManager.MAX_USES); // 1x Berrante Localizador (10/10)
             case 1 -> new ItemStack(Material.TOTEM_OF_UNDYING, 1);                    // 1x Totem da Imortalidade
             case 2 -> new ItemStack(Material.NETHERITE_UPGRADE_SMITHING_TEMPLATE, 1); // 1x Molde de Netherita
-            case 3 -> new ItemStack(Material.ANCIENT_DEBRIS, 2);                      // 2x Detritos Ancestrais
-            default -> bifrostManager.createBifrostItem();                            // 1x Bifrost (Machado de Teleporte)
+            default -> new ItemStack(Material.ANCIENT_DEBRIS, 2);                     // 2x Detritos Ancestrais
         };
     }
 

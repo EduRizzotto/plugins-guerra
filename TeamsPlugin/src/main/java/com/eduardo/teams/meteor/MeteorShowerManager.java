@@ -61,14 +61,14 @@ public class MeteorShowerManager {
     public static final int EVENT_DURATION_SECONDS = 8 * 60; // 8 minutos
     public static final int TOTAL_METEORS = 4;
     public static final int METEOR_INTERVAL_SECONDS = 120; // 1 meteoro a cada 2 minutos
-    public static final int CRATER_RADIUS = 5;
+    public static final int CRATER_RADIUS = 11;
     public static final int MIN_SPAWN_RADIUS = 150;
     public static final int MAX_SPAWN_RADIUS = 900;
 
     public static final class MeteorSite {
         final int index;
         final Location center;
-        final int totalCores;
+        int totalCores;
         int remainingCores;
         UUID hologramId;
         boolean impacted;
@@ -107,6 +107,7 @@ public class MeteorShowerManager {
     private final Map<Location, CoreNode> activeCoreBlocks = new HashMap<>();
     private final Set<Location> decorativeBlocks = new HashSet<>();
     private final Map<String, Integer> pointsByTeam = new HashMap<>();
+    private final Map<UUID, Integer> playerSelectedMeteorIndex = new HashMap<>();
 
     public MeteorShowerManager(TeamsPlugin plugin, TeamManager teamManager) {
         this.plugin = plugin;
@@ -116,6 +117,10 @@ public class MeteorShowerManager {
 
     public void setCompassManager(EventCompassManager compassManager) {
         this.compassManager = compassManager;
+    }
+
+    public EventCompassManager getCompassManager() {
+        return compassManager;
     }
 
     public void setZoneManager(ZoneManager zoneManager) {
@@ -180,6 +185,7 @@ public class MeteorShowerManager {
         this.activeCoreBlocks.clear();
         this.decorativeBlocks.clear();
         this.pointsByTeam.clear();
+        this.playerSelectedMeteorIndex.clear();
         this.active = true;
 
         this.bossBar = BossBar.bossBar(
@@ -195,9 +201,9 @@ public class MeteorShowerManager {
         Bukkit.broadcast(Component.empty());
         Bukkit.broadcast(Component.text("========================================", NamedTextColor.RED, TextDecoration.BOLD));
         Bukkit.broadcast(Component.text(" ☄ CHUVA DE METEOROS INICIADA!", NamedTextColor.GOLD, TextDecoration.BOLD));
-        Bukkit.broadcast(Component.text(" 💎 Serão " + TOTAL_METEORS + " meteoros ao longo de 8 minutos!", NamedTextColor.YELLOW));
-        Bukkit.broadcast(Component.text(" ⛏ Minere os núcleos de Diamante, Ouro, Detritos e Esmeralda!", NamedTextColor.WHITE));
-        Bukkit.broadcast(Component.text(" ⭐ Cada núcleo dá +" + TeamManager.POINTS_METEOR_CORE + " pts (Núcleo Central: +" + TeamManager.POINTS_METEOR_CENTRAL_CORE + " pts)!", NamedTextColor.GOLD, TextDecoration.BOLD));
+        Bukkit.broadcast(Component.text(" 💎 Serão " + TOTAL_METEORS + " meteoros gigantes ao longo de 8 minutos!", NamedTextColor.YELLOW));
+        Bukkit.broadcast(Component.text(" ⛏ Cada meteoro traz 1 Detrito Ancestral no centro (+5 pts) e minérios em volta (+3 pts)!", NamedTextColor.WHITE));
+        Bukkit.broadcast(Component.text(" 🧭 Clique DIREITO na bússola para alternar entre os meteoros!", NamedTextColor.AQUA, TextDecoration.BOLD));
         Bukkit.broadcast(Component.text("========================================", NamedTextColor.RED, TextDecoration.BOLD));
         Bukkit.broadcast(Component.empty());
 
@@ -246,9 +252,9 @@ public class MeteorShowerManager {
         int by = findSafeSurfaceY(w, bx, bz);
         Location exactCenter = new Location(w, bx, by, bz);
 
-        // Pre-carrega assincronamente todos os 1-4 chunks da cratera durante a animacao de queda (zero lag!)
-        for (int chunkX = (bx - CRATER_RADIUS - 1) >> 4; chunkX <= (bx + CRATER_RADIUS + 1) >> 4; chunkX++) {
-            for (int chunkZ = (bz - CRATER_RADIUS - 1) >> 4; chunkZ <= (bz + CRATER_RADIUS + 1) >> 4; chunkZ++) {
+        // Pre-carrega assincronamente todos os chunks da cratera gigante durante a animacao de queda (zero lag!)
+        for (int chunkX = (bx - CRATER_RADIUS - 2) >> 4; chunkX <= (bx + CRATER_RADIUS + 2) >> 4; chunkX++) {
+            for (int chunkZ = (bz - CRATER_RADIUS - 2) >> 4; chunkZ <= (bz + CRATER_RADIUS + 2) >> 4; chunkZ++) {
                 if (!w.isChunkLoaded(chunkX, chunkZ)) {
                     w.getChunkAtAsync(chunkX, chunkZ);
                 }
@@ -257,18 +263,18 @@ public class MeteorShowerManager {
 
         spawnedCount++;
         int idx = spawnedCount;
-        MeteorSite site = new MeteorSite(idx, exactCenter, 14);
+        MeteorSite site = new MeteorSite(idx, exactCenter, 13);
         meteorSites.add(site);
 
         Bukkit.broadcast(Component.text("☄ [METEORO #" + idx + "/" + TOTAL_METEORS + "] ", NamedTextColor.RED, TextDecoration.BOLD)
-                .append(Component.text("Um meteoro está caindo em ", NamedTextColor.YELLOW).decoration(TextDecoration.BOLD, false))
+                .append(Component.text("Um meteoro gigante está caindo em ", NamedTextColor.YELLOW).decoration(TextDecoration.BOLD, false))
                 .append(Component.text(formatCoords(exactCenter), NamedTextColor.AQUA, TextDecoration.BOLD))
-                .append(Component.text("! Corra para minerar os núcleos!", NamedTextColor.YELLOW).decoration(TextDecoration.BOLD, false)));
+                .append(Component.text("! Clique direito na bússola para trocar de alvo!", NamedTextColor.YELLOW).decoration(TextDecoration.BOLD, false)));
 
         XaeroWaypointUtil.broadcastWaypoint("Meteoro-" + idx, "M" + idx, exactCenter, XaeroWaypointUtil.COLOR_RED);
 
-        // Animacao curta de queda (1.6s = 16 passos de 2 ticks) antes do impacto real
-        final int totalSteps = 16;
+        // Animacao dramatica de queda (1.8s = 18 passos de 2 ticks) antes do impacto real
+        final int totalSteps = 18;
         final int[] step = {0};
         BukkitTask[] holder = new BukkitTask[1];
         holder[0] = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
@@ -280,12 +286,15 @@ public class MeteorShowerManager {
             if (s < totalSteps) {
                 if (isChunkEntitiesReady(w, bx, bz)) {
                     double frac = 1.0 - ((double) s / totalSteps);
-                    double py = by + 1.0 + (frac * 38.0);
-                    double px = bx + 0.5 + (frac * 12.0);
-                    double pz = bz + 0.5 + (frac * 8.0);
-                    w.spawnParticle(Particle.FLAME, px, py, pz, 16, 0.7, 0.7, 0.7, 0.04);
-                    w.spawnParticle(Particle.LAVA, px, py, pz, 6, 0.5, 0.5, 0.5, 0.02);
-                    w.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, px, py + 1.0, pz, 5, 0.4, 0.4, 0.4, 0.01);
+                    double py = by + 1.0 + (frac * 58.0);
+                    double px = bx + 0.5 + (frac * 18.0);
+                    double pz = bz + 0.5 + (frac * 12.0);
+                    w.spawnParticle(Particle.FLAME, px, py, pz, 28, 1.4, 1.4, 1.4, 0.05);
+                    w.spawnParticle(Particle.LAVA, px, py, pz, 12, 1.0, 1.0, 1.0, 0.03);
+                    w.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, px, py + 1.5, pz, 10, 0.9, 0.9, 0.9, 0.02);
+                    if (s % 3 == 0) {
+                        w.spawnParticle(Particle.EXPLOSION, px, py, pz, 2, 0.8, 0.8, 0.8, 0.01);
+                    }
                 }
                 return;
             }
@@ -313,33 +322,55 @@ public class MeteorShowerManager {
         int cy = c.getBlockY();
         int cz = c.getBlockZ();
 
-        // Garante chunks da cratera carregados
-        for (int chunkX = (cx - CRATER_RADIUS - 1) >> 4; chunkX <= (cx + CRATER_RADIUS + 1) >> 4; chunkX++) {
-            for (int chunkZ = (cz - CRATER_RADIUS - 1) >> 4; chunkZ <= (cz + CRATER_RADIUS + 1) >> 4; chunkZ++) {
+        // Garante chunks da cratera gigante carregados
+        for (int chunkX = (cx - CRATER_RADIUS - 2) >> 4; chunkX <= (cx + CRATER_RADIUS + 2) >> 4; chunkX++) {
+            for (int chunkZ = (cz - CRATER_RADIUS - 2) >> 4; chunkZ <= (cz + CRATER_RADIUS + 2) >> 4; chunkZ++) {
                 if (!w.isChunkLoaded(chunkX, chunkZ)) {
                     w.getChunkAt(chunkX, chunkZ).load();
                 }
             }
         }
 
-        // Efeitos de impacto (sem dano de blocos vanilla)
-        w.strikeLightningEffect(c.clone().add(0.5, 0.5, 0.5));
-        w.spawnParticle(Particle.EXPLOSION_EMITTER, cx + 0.5, cy + 1.0, cz + 0.5, 2, 1.2, 0.6, 1.2, 0.0);
-        w.playSound(c, Sound.ENTITY_GENERIC_EXPLODE, SoundCategory.BLOCKS, 2.0f, 0.75f);
+        // Efeitos de impacto massivo (sem dano de blocos vanilla)
+        w.strikeLightningEffect(c.clone().add(0.5, 1.0, 0.5));
+        w.spawnParticle(Particle.EXPLOSION_EMITTER, cx + 0.5, cy + 1.5, cz + 0.5, 5, 3.0, 1.5, 3.0, 0.0);
+        w.spawnParticle(Particle.FLAME, cx + 0.5, cy + 1.5, cz + 0.5, 90, 4.0, 2.0, 4.0, 0.12);
+        w.playSound(c, Sound.ENTITY_GENERIC_EXPLODE, SoundCategory.BLOCKS, 3.5f, 0.6f);
+        w.playSound(c, Sound.ENTITY_LIGHTNING_BOLT_THUNDER, SoundCategory.BLOCKS, 3.0f, 0.75f);
 
         ThreadLocalRandom rng = ThreadLocalRandom.current();
 
-        // 1. Esculpe cratera rasa (raio 5, profundidade max 3) preservando qualquer TileEntity por seguranca
+        // 1. Esculpe cratera gigante (raio 11, profundidade ate 5 blocos + borda elevada) preservando TileEntities
         for (int dx = -CRATER_RADIUS; dx <= CRATER_RADIUS; dx++) {
             for (int dz = -CRATER_RADIUS; dz <= CRATER_RADIUS; dz++) {
                 double dist = Math.hypot(dx, dz);
-                if (dist > CRATER_RADIUS + 0.3) {
+                if (dist > CRATER_RADIUS + 0.4) {
                     continue;
                 }
-                int depth = (dist <= 2.2) ? 2 : (dist <= 3.8 ? 1 : 0);
 
-                // Limpa blocos acima ate +4 para abrir a cratera
-                for (int dy = 1; dy <= 4; dy++) {
+                // Borda elevada do impacto (anel externo entre 8.8 e 11.4)
+                if (dist >= 8.8) {
+                    int rimHeight = (dist <= 10.3 && rng.nextDouble() < 0.75) ? (rng.nextDouble() < 0.35 ? 2 : 1) : (rng.nextDouble() < 0.45 ? 1 : 0);
+                    int localY = findSafeSurfaceY(w, cx + dx, cz + dz);
+                    // Evita pilares exagerados em penhascos
+                    if (Math.abs(localY - cy) <= 5) {
+                        for (int h = 0; h <= rimHeight; h++) {
+                            Block rimBlock = w.getBlockAt(cx + dx, localY + h, cz + dz);
+                            if (canModifyBlock(rimBlock)) {
+                                Material rimMat = pickCraterMaterial(rng, false);
+                                setMeteorBlock(rimBlock, rimMat, true);
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                // Interior da bacia da cratera (curva parabolica ate profundidade 5)
+                double norm = dist / 8.8;
+                int depth = Math.max(1, (int) Math.round(5.0 * (1.0 - norm * norm)));
+
+                // Limpa blocos acima ate +8 para abrir arvores/morros sobre a cratera
+                for (int dy = 1; dy <= 8; dy++) {
                     Block b = w.getBlockAt(cx + dx, cy + dy, cz + dz);
                     if (!b.getType().isAir() && canModifyBlock(b)) {
                         setMeteorBlock(b, Material.AIR, false);
@@ -352,65 +383,99 @@ public class MeteorShowerManager {
                         setMeteorBlock(b, Material.AIR, false);
                     }
                 }
-                // Reveste o piso da cratera com pedra vulcanica decorativa
+                // Reveste o piso da cratera com pedra vulcanica / magma
                 Block floor = w.getBlockAt(cx + dx, cy - depth, cz + dz);
                 if (canModifyBlock(floor)) {
-                    Material craterMat;
-                    double r = rng.nextDouble();
-                    if (r < 0.45) craterMat = Material.BLACKSTONE;
-                    else if (r < 0.70) craterMat = Material.BASALT;
-                    else if (r < 0.88) craterMat = Material.MAGMA_BLOCK;
-                    else craterMat = Material.CRYING_OBSIDIAN;
-                    setMeteorBlock(floor, craterMat, true);
+                    setMeteorBlock(floor, pickCraterMaterial(rng, dist <= 5.5), true);
                 }
             }
         }
 
-        // 2. Coloca os 14 blocos de Nucleo mineraveis no centro da cratera
-        int[][] coreOffsets = {
-                {0, 0, 0},   // 0: Nucleo Central (EMERALD_BLOCK, +5 pts)
-                {1, -1, 0}, {-1, -1, 0}, // 1..2: ANCIENT_DEBRIS (+3 pts)
-                {0, -1, 1}, {0, -1, -1}, {1, -1, 1}, {-1, -1, -1}, {1, -1, -1}, {-1, -1, 1}, // 3..8: DEEPSLATE_DIAMOND_ORE (+3 pts)
-                {0, -1, 0}, {2, -1, 0}, {-2, -1, 0}, {0, -1, 2}, {0, -1, -2} // 9..13: GOLD_BLOCK / DEEPSLATE_GOLD_ORE (+3 pts)
-        };
-
-        int actualCores = 0;
-        for (int i = 0; i < coreOffsets.length; i++) {
-            int[] off = coreOffsets[i];
-            Block b = w.getBlockAt(cx + off[0], cy + off[1], cz + off[2]);
-            if (!canModifyBlock(b)) {
-                continue;
+        // 2. Constroi a grande rocha do meteoro cravada no centro da cratera (esfera irregular de raio ~3.5)
+        double boulderCenterY = cy - 2.0;
+        double boulderRadius = 3.5;
+        for (int dx = -4; dx <= 4; dx++) {
+            for (int dy = -4; dy <= 2; dy++) {
+                for (int dz = -4; dz <= 4; dz++) {
+                    double d3 = Math.sqrt(dx * dx + Math.pow((cy + dy) - boulderCenterY, 2) + dz * dz);
+                    if (d3 > boulderRadius) {
+                        continue;
+                    }
+                    // Deixa fenda fumegante no topo central para expor o Detrito Ancestral em (0, 0, 0)
+                    if (dx == 0 && dz == 0 && dy >= 1) {
+                        continue;
+                    }
+                    Block b = w.getBlockAt(cx + dx, cy + dy, cz + dz);
+                    if (!canModifyBlock(b)) {
+                        continue;
+                    }
+                    double r = rng.nextDouble();
+                    Material mat;
+                    if (r < 0.35) mat = Material.OBSIDIAN;
+                    else if (r < 0.60) mat = Material.BLACKSTONE;
+                    else if (r < 0.80) mat = Material.CRYING_OBSIDIAN;
+                    else if (r < 0.92) mat = Material.MAGMA_BLOCK;
+                    else mat = Material.BASALT;
+                    setMeteorBlock(b, mat, true);
+                }
             }
-            Material coreMat;
-            int pts;
-            String label;
-            if (i == 0) {
-                coreMat = Material.EMERALD_BLOCK;
-                pts = TeamManager.POINTS_METEOR_CENTRAL_CORE;
-                label = "Núcleo Central do Meteoro";
-            } else if (i <= 2) {
-                coreMat = Material.ANCIENT_DEBRIS;
-                pts = TeamManager.POINTS_METEOR_CORE;
-                label = "Núcleo de Detritos Ancestrais";
-            } else if (i <= 8) {
-                coreMat = Material.DEEPSLATE_DIAMOND_ORE;
-                pts = TeamManager.POINTS_METEOR_CORE;
-                label = "Núcleo de Diamante";
-            } else {
-                coreMat = (i % 2 == 0) ? Material.GOLD_BLOCK : Material.DEEPSLATE_GOLD_ORE;
-                pts = TeamManager.POINTS_METEOR_CORE;
-                label = "Núcleo de Ouro";
-            }
-
-            setMeteorBlock(b, coreMat, false);
-            Location bLoc = b.getLocation();
-            decorativeBlocks.remove(bLoc);
-            activeCoreBlocks.put(bLoc, new CoreNode(site, pts, label));
-            actualCores++;
         }
 
+        // 3. Coloca EXATAMENTE 1 Detrito Ancestral no centro do meteoro + minerios em volta
+        int actualCores = 0;
+
+        // 1x Detrito Ancestral no centro exato (exposto no topo da rocha do meteoro)
+        actualCores += placeCoreBlock(w, site, cx, cy, cz, Material.ANCIENT_DEBRIS,
+                TeamManager.POINTS_METEOR_CENTRAL_CORE, "Detrito Ancestral Central");
+
+        // 4x Minerios de Diamante nas laterais superiores da rocha do meteoro
+        int[][] diamondOffsets = {{2, 0, 0}, {-2, 0, 0}, {0, 0, 2}, {0, 0, -2}};
+        for (int[] off : diamondOffsets) {
+            actualCores += placeCoreBlock(w, site, cx + off[0], cy + off[1], cz + off[2],
+                    Material.DEEPSLATE_DIAMOND_ORE, TeamManager.POINTS_METEOR_CORE, "Minério de Diamante do Meteoro");
+        }
+
+        // 4x Minerios de Ouro nas diagonais da rocha do meteoro
+        int[][] goldOffsets = {{2, -1, 2}, {-2, -1, -2}, {2, -1, -2}, {-2, -1, 2}};
+        for (int[] off : goldOffsets) {
+            actualCores += placeCoreBlock(w, site, cx + off[0], cy + off[1], cz + off[2],
+                    Material.DEEPSLATE_GOLD_ORE, TeamManager.POINTS_METEOR_CORE, "Minério de Ouro do Meteoro");
+        }
+
+        // 4x Minerios de Ferro no piso interno da cratera em volta da rocha
+        int[][] ironOffsets = {{5, 0, 0}, {-5, 0, 0}, {0, 0, 5}, {0, 0, -5}};
+        for (int[] off : ironOffsets) {
+            double dist = Math.hypot(off[0], off[2]);
+            double norm = dist / 8.8;
+            int floorDepth = Math.max(1, (int) Math.round(5.0 * (1.0 - norm * norm)));
+            actualCores += placeCoreBlock(w, site, cx + off[0], cy - floorDepth, cz + off[2],
+                    Material.DEEPSLATE_IRON_ORE, TeamManager.POINTS_METEOR_CORE, "Minério de Ferro do Meteoro");
+        }
+
+        site.totalCores = actualCores;
         site.remainingCores = actualCores;
         spawnOrUpdateHologram(site);
+    }
+
+    private int placeCoreBlock(World w, MeteorSite site, int x, int y, int z, Material coreMat, int pts, String label) {
+        Block b = w.getBlockAt(x, y, z);
+        if (!canModifyBlock(b)) {
+            return 0;
+        }
+        setMeteorBlock(b, coreMat, false);
+        Location bLoc = b.getLocation();
+        decorativeBlocks.remove(bLoc);
+        activeCoreBlocks.put(bLoc, new CoreNode(site, pts, label));
+        return 1;
+    }
+
+    private Material pickCraterMaterial(ThreadLocalRandom rng, boolean allowMoreMagma) {
+        double r = rng.nextDouble();
+        if (allowMoreMagma && r < 0.22) return Material.MAGMA_BLOCK;
+        if (r < 0.45) return Material.BLACKSTONE;
+        if (r < 0.72) return Material.COBBLED_DEEPSLATE;
+        if (r < 0.90) return Material.BASALT;
+        return Material.CRYING_OBSIDIAN;
     }
 
     public boolean handleCoreBlockBroken(Player player, Block block) {
@@ -651,6 +716,7 @@ public class MeteorShowerManager {
         decorativeBlocks.clear();
         meteorSites.clear();
         pointsByTeam.clear();
+        playerSelectedMeteorIndex.clear();
 
         if (broadcastCancel) {
             Bukkit.broadcast(Component.text("☄ [Meteoros] ", NamedTextColor.RED, TextDecoration.BOLD)
@@ -707,16 +773,77 @@ public class MeteorShowerManager {
         }
     }
 
+    public void cyclePlayerCompassTarget(Player player) {
+        if (!active || compassManager == null || player == null || meteorSites.isEmpty()) {
+            return;
+        }
+        List<MeteorSite> candidates = new ArrayList<>();
+        for (MeteorSite s : meteorSites) {
+            if (s.remainingCores > 0) {
+                candidates.add(s);
+            }
+        }
+        if (candidates.isEmpty()) {
+            candidates.addAll(meteorSites);
+        }
+
+        if (candidates.size() == 1) {
+            MeteorSite only = candidates.getFirst();
+            playerSelectedMeteorIndex.put(player.getUniqueId(), only.index);
+            updateCompassForPlayer(player);
+            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, SoundCategory.PLAYERS, 0.7f, 1.0f);
+            player.sendActionBar(Component.text("☄ Apenas o Meteoro #" + only.index + " está ativo no momento (" + only.remainingCores + " minérios).", NamedTextColor.YELLOW));
+            return;
+        }
+
+        Integer currentIdx = playerSelectedMeteorIndex.get(player.getUniqueId());
+        int nextPos = 0;
+        if (currentIdx != null) {
+            for (int i = 0; i < candidates.size(); i++) {
+                if (candidates.get(i).index == currentIdx) {
+                    nextPos = (i + 1) % candidates.size();
+                    break;
+                }
+            }
+        }
+        MeteorSite chosen = candidates.get(nextPos);
+        playerSelectedMeteorIndex.put(player.getUniqueId(), chosen.index);
+        updateCompassForPlayer(player);
+
+        String distStr = (player.getWorld().equals(chosen.center.getWorld()))
+                ? ((int) Math.round(player.getLocation().distance(chosen.center)) + "m")
+                : "outra dimensão";
+        player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, SoundCategory.PLAYERS, 0.8f, 1.3f);
+        player.sendActionBar(Component.text("🧭 Alvo da bússola: ", NamedTextColor.GOLD, TextDecoration.BOLD)
+                .append(Component.text("Meteoro #" + chosen.index, NamedTextColor.RED, TextDecoration.BOLD))
+                .append(Component.text(" (" + chosen.remainingCores + " minérios | " + distStr + ")", NamedTextColor.YELLOW)));
+    }
+
     private void updateCompassForPlayer(Player player) {
         if (!active || compassManager == null || player == null || meteorSites.isEmpty()) {
             return;
         }
-        MeteorSite nearest = findNearestActiveSite(player.getLocation());
-        if (nearest == null) {
+        MeteorSite target = null;
+        Integer selectedIdx = playerSelectedMeteorIndex.get(player.getUniqueId());
+        if (selectedIdx != null) {
+            for (MeteorSite s : meteorSites) {
+                if (s.index == selectedIdx && s.remainingCores > 0) {
+                    target = s;
+                    break;
+                }
+            }
+        }
+        if (target == null) {
+            target = findNearestActiveSite(player.getLocation());
+            if (target != null) {
+                playerSelectedMeteorIndex.put(player.getUniqueId(), target.index);
+            }
+        }
+        if (target == null) {
             return;
         }
-        String label = "Meteoro #" + nearest.index + " (" + nearest.remainingCores + " núcleos)";
-        compassManager.giveOrUpdatePlayerCompass(player, CompassEventType.METEOR_SHOWER, nearest.center, label);
+        String label = "Meteoro #" + target.index + " (" + target.remainingCores + " minérios)";
+        compassManager.giveOrUpdatePlayerCompass(player, CompassEventType.METEOR_SHOWER, target.center, label);
     }
 
     private MeteorSite findNearestActiveSite(Location from) {
@@ -748,7 +875,7 @@ public class MeteorShowerManager {
         if (w == null || !isChunkEntitiesReady(w, c.getBlockX(), c.getBlockZ())) {
             return;
         }
-        Location holoLoc = new Location(w, c.getBlockX() + 0.5, c.getBlockY() + 2.8, c.getBlockZ() + 0.5);
+        Location holoLoc = new Location(w, c.getBlockX() + 0.5, c.getBlockY() + 3.8, c.getBlockZ() + 0.5);
         TextDisplay holo = null;
         if (site.hologramId != null) {
             Entity e = Bukkit.getEntity(site.hologramId);

@@ -1,16 +1,21 @@
 package com.eduardo.teams.meteor;
 
+import com.eduardo.teams.compass.EventCompassManager;
 import org.bukkit.block.Block;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockExplodeEvent;
 import org.bukkit.event.block.BlockPistonExtendEvent;
 import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.world.EntitiesLoadEvent;
+import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.ItemStack;
 
 /**
  * Listener da Chuva de Meteoros: contabiliza mineracao de nucleos, evita farm de blocos decorativos,
@@ -84,6 +89,24 @@ public class MeteorShowerListener implements Listener {
             return;
         }
         event.blockList().removeIf(meteorManager::isProtectedStructureBlock);
+    }
+
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onCompassCycleInteract(PlayerInteractEvent event) {
+        if (!meteorManager.isActive() || event.getHand() != EquipmentSlot.HAND) {
+            return;
+        }
+        Action action = event.getAction();
+        if (action != Action.RIGHT_CLICK_AIR && action != Action.RIGHT_CLICK_BLOCK) {
+            return;
+        }
+        ItemStack handItem = event.getItem();
+        if (handItem != null
+                && meteorManager.getCompassManager() != null
+                && meteorManager.getCompassManager().getCompassType(handItem) == EventCompassManager.CompassEventType.METEOR_SHOWER) {
+            event.setCancelled(true);
+            meteorManager.cyclePlayerCompassTarget(event.getPlayer());
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

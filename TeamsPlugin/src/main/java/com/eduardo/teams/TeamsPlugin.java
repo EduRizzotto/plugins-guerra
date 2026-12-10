@@ -239,7 +239,7 @@ public final class TeamsPlugin extends JavaPlugin {
                     return true;
                 }
                 if (!player.isOp() && !player.hasPermission("teams.admin")) {
-                    player.sendMessage(Component.text("⚡ Você não tem permissão! O Bifrost só pode ser encontrado com chance rara em AirDrops!", NamedTextColor.RED));
+                    player.sendMessage(Component.text("⚡ Você não tem permissão! O Bifrost só pode ser encontrado em AirDrops!", NamedTextColor.RED));
                     return true;
                 }
                 player.getInventory().addItem(this.bifrostManager.createBifrostItem());

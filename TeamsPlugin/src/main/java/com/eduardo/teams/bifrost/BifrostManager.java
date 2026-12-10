@@ -141,9 +141,15 @@ public class BifrostManager {
         if (item == null || item.getType() != Material.IRON_AXE) {
             return;
         }
+        ItemUseAnimation anim;
+        try {
+            anim = ItemUseAnimation.valueOf("TRIDENT");
+        } catch (IllegalArgumentException ignored) {
+            anim = ItemUseAnimation.SPEAR;
+        }
         Consumable consumable = Consumable.consumable()
                 .consumeSeconds(CONSUMABLE_SECONDS)
-                .animation(ItemUseAnimation.TRIDENT)
+                .animation(anim)
                 .sound(Key.key("minecraft", "intentionally_empty"))
                 .hasConsumeParticles(false)
                 .build();

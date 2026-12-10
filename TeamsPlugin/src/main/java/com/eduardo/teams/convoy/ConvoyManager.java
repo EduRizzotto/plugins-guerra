@@ -813,34 +813,48 @@ public class ConvoyManager {
         ThreadLocalRandom rng = ThreadLocalRandom.current();
 
         List<ItemStack> loot = new ArrayList<>();
-        loot.add(new ItemStack(Material.DIAMOND, rng.nextInt(8, 17)));
-        loot.add(new ItemStack(Material.GOLDEN_APPLE, rng.nextInt(4, 9)));
-        loot.add(new ItemStack(Material.NETHERITE_SCRAP, rng.nextInt(2, 5)));
-        loot.add(new ItemStack(Material.NETHERITE_UPGRADE_SMITHING_TEMPLATE, 1));
-        loot.add(new ItemStack(Material.TOTEM_OF_UNDYING, 1));
-        loot.add(new ItemStack(Material.EXPERIENCE_BOTTLE, rng.nextInt(16, 33)));
+        // Suprimentos equilibrados (sem excesso de itens raros garantidos)
+        loot.add(new ItemStack(Material.IRON_INGOT, rng.nextInt(10, 19)));      // 10-18 Ferros
+        loot.add(new ItemStack(Material.GOLD_INGOT, rng.nextInt(6, 13)));       // 6-12 Ouros
+        loot.add(new ItemStack(Material.COOKED_BEEF, rng.nextInt(12, 21)));     // 12-20 Bifes
+        loot.add(new ItemStack(Material.DIAMOND, rng.nextInt(3, 7)));           // 3-6 Diamantes
+        loot.add(new ItemStack(Material.GOLDEN_APPLE, rng.nextInt(2, 4)));      // 2-3 Macas Douradas
+        loot.add(new ItemStack(Material.ENDER_PEARL, rng.nextInt(3, 7)));       // 3-6 Perolas do Ender
+        loot.add(new ItemStack(Material.EXPERIENCE_BOTTLE, rng.nextInt(8, 17))); // 8-16 Frascos de XP
 
-        if (trackerHornManager != null) {
-            loot.add(trackerHornManager.createHornItem(TrackerHornManager.MAX_USES));
-        }
-
-        // Pocao de Forca II ou Velocidade II
-        ItemStack potion = new ItemStack(Material.SPLASH_POTION, 2);
+        // 1 Pocao Arremessavel (Forca I, Velocidade II ou Cura II)
+        ItemStack potion = new ItemStack(Material.SPLASH_POTION, 1);
         if (potion.getItemMeta() instanceof PotionMeta pm) {
-            pm.setBasePotionType(rng.nextBoolean() ? PotionType.STRONG_STRENGTH : PotionType.STRONG_SWIFTNESS);
+            PotionType type = switch (rng.nextInt(3)) {
+                case 0 -> PotionType.STRENGTH;
+                case 1 -> PotionType.STRONG_SWIFTNESS;
+                default -> PotionType.STRONG_HEALING;
+            };
+            pm.setBasePotionType(type);
             potion.setItemMeta(pm);
         }
         loot.add(potion);
 
-        // Livro encantado raro
+        // 1 Livro encantado moderado (nivel II ou III)
         ItemStack book = new ItemStack(Material.ENCHANTED_BOOK, 1);
         if (book.getItemMeta() instanceof EnchantmentStorageMeta esm) {
             Enchantment[] enchants = {Enchantment.SHARPNESS, Enchantment.PROTECTION, Enchantment.POWER, Enchantment.UNBREAKING};
             Enchantment chosen = enchants[rng.nextInt(enchants.length)];
-            esm.addStoredEnchant(chosen, Math.min(chosen.getMaxLevel(), 4), true);
+            int lvl = Math.min(chosen.getMaxLevel(), rng.nextInt(2, 4)); // nivel 2 ou 3
+            esm.addStoredEnchant(chosen, lvl, true);
             book.setItemMeta(esm);
         }
         loot.add(book);
+
+        // Chance moderada (25%) de apenas 1 item especial bonus
+        if (rng.nextDouble() < 0.25) {
+            int bonusRoll = rng.nextInt(trackerHornManager != null ? 3 : 2);
+            switch (bonusRoll) {
+                case 0 -> loot.add(new ItemStack(Material.ANCIENT_DEBRIS, 1));
+                case 1 -> loot.add(new ItemStack(Material.TOTEM_OF_UNDYING, 1));
+                default -> loot.add(trackerHornManager.createHornItem(TrackerHornManager.MAX_USES));
+            }
+        }
 
         for (ItemStack item : loot) {
             w.dropItemNaturally(dropPoint, item);
