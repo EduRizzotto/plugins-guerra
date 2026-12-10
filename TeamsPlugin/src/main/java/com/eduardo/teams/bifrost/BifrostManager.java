@@ -49,6 +49,7 @@ import java.util.UUID;
  */
 public class BifrostManager {
 
+    public static final int MAX_USES = 3;
     public static final int CHANNEL_DURATION_SECONDS = 10;
     public static final int CHANNEL_DURATION_TICKS = CHANNEL_DURATION_SECONDS * 20; // 200 ticks = 10s
     private static final float CONSUMABLE_SECONDS = 10.5f;
@@ -70,6 +71,7 @@ public class BifrostManager {
     private final TeamsPlugin plugin;
     private final TeamManager teamManager;
     private final NamespacedKey bifrostKey;
+    private final NamespacedKey usesKey;
     private final NamespacedKey worldKey;
     private final NamespacedKey xKey;
     private final NamespacedKey yKey;
@@ -84,6 +86,7 @@ public class BifrostManager {
         this.plugin = plugin;
         this.teamManager = teamManager;
         this.bifrostKey = new NamespacedKey(plugin, "bifrost_axe");
+        this.usesKey = new NamespacedKey(plugin, "bifrost_uses");
         this.worldKey = new NamespacedKey(plugin, "bifrost_world");
         this.xKey = new NamespacedKey(plugin, "bifrost_x");
         this.yKey = new NamespacedKey(plugin, "bifrost_y");
@@ -121,8 +124,9 @@ public class BifrostManager {
 
             PersistentDataContainer pdc = meta.getPersistentDataContainer();
             pdc.set(bifrostKey, PersistentDataType.BYTE, (byte) 1);
+            pdc.set(usesKey, PersistentDataType.INTEGER, MAX_USES);
 
-            applyDisplayAndLore(meta, null);
+            applyDisplayAndLore(meta, null, MAX_USES);
             item.setItemMeta(meta);
         }
         applyConsumableComponent(item);
@@ -154,6 +158,18 @@ public class BifrostManager {
         return meta != null && meta.getPersistentDataContainer().has(bifrostKey, PersistentDataType.BYTE);
     }
 
+    public int getUsesLeft(ItemStack item) {
+        if (!isBifrost(item)) {
+            return 0;
+        }
+        ItemMeta meta = item.getItemMeta();
+        if (meta == null) {
+            return MAX_USES;
+        }
+        Integer uses = meta.getPersistentDataContainer().get(usesKey, PersistentDataType.INTEGER);
+        return uses != null ? Math.max(0, uses) : MAX_USES;
+    }
+
     /**
      * Salva a localizacao atual do jogador no machado Bifrost.
      */
@@ -174,7 +190,7 @@ public class BifrostManager {
         pdc.set(yawKey, PersistentDataType.FLOAT, loc.getYaw());
         pdc.set(pitchKey, PersistentDataType.FLOAT, loc.getPitch());
 
-        applyDisplayAndLore(meta, loc);
+        applyDisplayAndLore(meta, loc, getUsesLeft(item));
         item.setItemMeta(meta);
         applyConsumableComponent(item);
 
@@ -370,7 +386,7 @@ public class BifrostManager {
             // 4. Completou os 10 segundos!
             if (elapsedMs >= CHANNEL_DURATION_SECONDS * 1000L || usedTicks >= CHANNEL_DURATION_TICKS) {
                 activeChannels.remove(uuid);
-                executeBifrostTeleport(player, session.destination);
+                executeBifrostTeleport(player, session.hand, session.destination);
                 continue;
             }
 
@@ -405,7 +421,7 @@ public class BifrostManager {
         }
     }
 
-    private void executeBifrostTeleport(Player player, Location destination) {
+    private void executeBifrostTeleport(Player player, EquipmentSlot hand, Location destination) {
         if (player == null || !player.isOnline() || destination == null || destination.getWorld() == null) {
             return;
         }
@@ -448,9 +464,33 @@ public class BifrostManager {
                     Title.Times.times(Duration.ofMillis(150), Duration.ofSeconds(2), Duration.ofMillis(400))
             );
             player.showTitle(title);
-            player.sendMessage(Component.text("⚡ [Bifrost] ", NamedTextColor.AQUA, TextDecoration.BOLD)
-                    .append(Component.text("Você atravessou a Ponte Bifrost com sucesso!", NamedTextColor.GREEN).decoration(TextDecoration.BOLD, false)));
+            consumeOneUse(player, hand, destination);
         }));
+    }
+
+    private void consumeOneUse(Player player, EquipmentSlot hand, Location savedLoc) {
+        ItemStack item = player.getInventory().getItem(hand);
+        if (!isBifrost(item)) {
+            return;
+        }
+        int remaining = getUsesLeft(item) - 1;
+        if (remaining <= 0) {
+            player.getInventory().setItem(hand, null);
+            player.playSound(player.getLocation(), Sound.ENTITY_ITEM_BREAK, SoundCategory.PLAYERS, 1.0f, 0.9f);
+            player.sendMessage(Component.text("⚡ [Bifrost] ", NamedTextColor.AQUA, TextDecoration.BOLD)
+                    .append(Component.text("Teleporte concluído! A energia da sua Bifrost se esgotou após 3 usos.", NamedTextColor.RED).decoration(TextDecoration.BOLD, false)));
+        } else {
+            ItemMeta meta = item.getItemMeta();
+            if (meta != null) {
+                meta.getPersistentDataContainer().set(usesKey, PersistentDataType.INTEGER, remaining);
+                applyDisplayAndLore(meta, savedLoc, remaining);
+                item.setItemMeta(meta);
+                applyConsumableComponent(item);
+            }
+            player.sendMessage(Component.text("⚡ [Bifrost] ", NamedTextColor.AQUA, TextDecoration.BOLD)
+                    .append(Component.text("Você atravessou a Ponte Bifrost! Usos restantes: ", NamedTextColor.GREEN).decoration(TextDecoration.BOLD, false))
+                    .append(Component.text(remaining + "/" + MAX_USES, NamedTextColor.GOLD, TextDecoration.BOLD)));
+        }
     }
 
     private void spawnRainbowRing(Location center, double radius, int points, double yOffset) {
@@ -491,7 +531,7 @@ public class BifrostManager {
         }
     }
 
-    private void applyDisplayAndLore(ItemMeta meta, Location savedLoc) {
+    private void applyDisplayAndLore(ItemMeta meta, Location savedLoc, int usesLeft) {
         meta.displayName(
                 Component.text("⚡ Bifrost", NamedTextColor.AQUA, TextDecoration.BOLD)
                         .decoration(TextDecoration.ITALIC, false)
@@ -499,6 +539,9 @@ public class BifrostManager {
 
         List<Component> lore = new ArrayList<>();
         lore.add(Component.text("Relíquia rara exclusiva de AirDrops.", NamedTextColor.LIGHT_PURPLE)
+                .decoration(TextDecoration.ITALIC, false));
+        lore.add(Component.text("⚡ Usos restantes: ", NamedTextColor.GRAY)
+                .append(Component.text(usesLeft + "/" + MAX_USES, usesLeft > 1 ? NamedTextColor.GREEN : NamedTextColor.RED, TextDecoration.BOLD))
                 .decoration(TextDecoration.ITALIC, false));
         lore.add(Component.empty());
 
