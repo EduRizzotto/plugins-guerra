@@ -201,7 +201,7 @@ public class MeteorShowerManager {
         Bukkit.broadcast(Component.empty());
         Bukkit.broadcast(Component.text("========================================", NamedTextColor.RED, TextDecoration.BOLD));
         Bukkit.broadcast(Component.text(" ☄ CHUVA DE METEOROS INICIADA!", NamedTextColor.GOLD, TextDecoration.BOLD));
-        Bukkit.broadcast(Component.text(" 💎 Serão " + TOTAL_METEORS + " meteoros gigantes ao longo de 8 minutos!", NamedTextColor.YELLOW));
+        Bukkit.broadcast(Component.text(" 💎 Os " + TOTAL_METEORS + " meteoros gigantes estão caindo AGORA em locais diferentes!", NamedTextColor.YELLOW));
         Bukkit.broadcast(Component.text(" ⛏ Cada meteoro traz 1 Detrito Ancestral no centro (+5 pts) e minérios em volta (+3 pts)!", NamedTextColor.WHITE));
         Bukkit.broadcast(Component.text(" 🧭 Clique DIREITO na bússola para alternar entre os meteoros!", NamedTextColor.AQUA, TextDecoration.BOLD));
         Bukkit.broadcast(Component.text("========================================", NamedTextColor.RED, TextDecoration.BOLD));
@@ -211,15 +211,28 @@ public class MeteorShowerManager {
             p.playSound(p.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, SoundCategory.RECORDS, 0.7f, 0.9f);
         }
 
-        // Lança imediatamente o 1º meteoro
+        // Lança todos os 4 meteoros ao mesmo tempo em locais diferentes
         if (optionalFirstImpactLocation != null) {
             spawnMeteorAt(optionalFirstImpactLocation);
+            spawnRemainingMeteorsAsync(TOTAL_METEORS - 1);
         } else {
-            spawnNextRandomMeteor();
+            spawnRemainingMeteorsAsync(TOTAL_METEORS);
         }
 
         this.tickTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tickSecond, 20L, 20L);
         return true;
+    }
+
+    private void spawnRemainingMeteorsAsync(int remaining) {
+        if (!active || world == null || remaining <= 0 || spawnedCount >= TOTAL_METEORS) {
+            return;
+        }
+        findSafeImpactLocationAsync(world, 0, target -> {
+            if (active && target != null && spawnedCount < TOTAL_METEORS) {
+                spawnMeteorAt(target);
+                spawnRemainingMeteorsAsync(remaining - 1);
+            }
+        });
     }
 
     public boolean forceNextMeteor() {
@@ -529,14 +542,6 @@ public class MeteorShowerManager {
             return;
         }
         secondsRemaining--;
-
-        if (spawnedCount < TOTAL_METEORS) {
-            secondsUntilNextMeteor--;
-            if (secondsUntilNextMeteor <= 0) {
-                secondsUntilNextMeteor = METEOR_INTERVAL_SECONDS;
-                spawnNextRandomMeteor();
-            }
-        }
 
         if (bossBar != null) {
             bossBar.name(buildBossBarTitle());
