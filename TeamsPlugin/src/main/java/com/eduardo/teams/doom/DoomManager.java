@@ -1386,13 +1386,13 @@ public class DoomManager {
             Inventory inv = chest.getBlockInventory();
             inv.clear();
             inv.setItem(4, new ItemStack(Material.ENCHANTED_GOLDEN_APPLE, 1));
-            inv.setItem(10, new ItemStack(Material.DIAMOND, 12));
+            inv.setItem(10, new ItemStack(Material.DIAMOND, 36));
             inv.setItem(11, new ItemStack(Material.GOLDEN_APPLE, 6));
             inv.setItem(12, new ItemStack(Material.NETHERITE_INGOT, 1));
             inv.setItem(13, createDoomArtifactItem());
             inv.setItem(14, new ItemStack(Material.NETHERITE_INGOT, 1));
             inv.setItem(15, new ItemStack(Material.GOLDEN_APPLE, 6));
-            inv.setItem(16, new ItemStack(Material.DIAMOND, 12));
+            inv.setItem(16, new ItemStack(Material.DIAMOND, 36));
             inv.setItem(22, new ItemStack(Material.TOTEM_OF_UNDYING, 1));
         }
 

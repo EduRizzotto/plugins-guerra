@@ -6,7 +6,10 @@ import com.eduardo.teams.model.Team;
 import com.eduardo.teams.voice.TeamVoicechatIntegration;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
+import org.bukkit.Sound;
+import org.bukkit.SoundCategory;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -59,15 +62,36 @@ public class TeamManager {
     public static final int POINTS_KOTH_WIN = 50;
     public static final int POINTS_CONVOY_WIN = 80;
     public static final int POINTS_CONVOY_PARTIAL = 30;
-    public static final int POINTS_METEOR_CORE = 3;
+    public static final int POINTS_METEOR_CORE = 1;
     public static final int POINTS_METEOR_CENTRAL_CORE = 5;
     public static final int POINTS_SABOTAGE_DETONATE = 75;
     public static final int POINTS_SABOTAGE_DEFUSE = 38;
+    public static final int POINTS_BLOODMOON_ESSENCE = 3;
+    public static final int POINTS_HORSE_RACE_1ST = 70;
+    public static final int POINTS_HORSE_RACE_2ND = 50;
+    public static final int POINTS_HORSE_RACE_3RD = 35;
+    public static final int POINTS_BOAT_RACE_1ST = 45;
+    public static final int POINTS_BOAT_RACE_2ND = 30;
+    public static final int POINTS_BOAT_RACE_3RD = 20;
+    public static final int POINTS_BANK_LOCK = 5;
+    public static final int POINTS_BANK_VAULT = 45;
+    public static final int POINTS_SPIDER_TOP_DAMAGE = 40;
+    public static final int POINTS_SPIDER_SECOND_DAMAGE = 20;
+    public static final int POINTS_SPIDER_LAST_HIT = 15;
+    public static final int POINTS_SPIDER_MINION = 1;
+    public static final int POINTS_SKY_TARGET_NORMAL = 4;
+    public static final int POINTS_SKY_TARGET_BOSS = 18;
+    public static final int BOUNTY_STREAK_3 = 10;
+    public static final int BOUNTY_STREAK_5 = 20;
+    public static final int BOUNTY_STREAK_8 = 35;
+    public static final int BOUNTY_STREAK_10 = 50;
     public static final int POINTS_BATTLE_ROYALE_WIN = 500;
 
     private static final long COMBAT_TAG_DURATION_MS = 15_000L;
     private static final long PVP_KILL_COOLDOWN_MS = 5L * 60L * 1000L; // 5 minutos por vitima
     private final Map<UUID, PlayerStats> playerStatsMap = new HashMap<>();
+    private final Map<UUID, Integer> playerKillStreaks = new HashMap<>();
+    private boolean streaksMigrated = false;
     private final Map<UUID, CombatTag> lastDamageMap = new HashMap<>();
     // Mapa victimUUID -> ultimo killer resolvido no PlayerDeathEvent (valido por 5s para HuntListener e QuestListener)
     private final Map<UUID, CombatTag> lastResolvedKillerMap = new HashMap<>();
@@ -256,6 +280,56 @@ public class TeamManager {
 
     public PlayerStats getPlayerStats(UUID playerId) {
         return playerStatsMap.getOrDefault(playerId, new PlayerStats(0, 0));
+    }
+
+    public int getKillStreak(UUID playerId) {
+        return playerId != null ? playerKillStreaks.getOrDefault(playerId, 0) : 0;
+    }
+
+    public int getBountyPointsForStreak(int streak) {
+        if (streak >= 10) return BOUNTY_STREAK_10;
+        if (streak >= 8) return BOUNTY_STREAK_8;
+        if (streak >= 5) return BOUNTY_STREAK_5;
+        if (streak >= 3) return BOUNTY_STREAK_3;
+        return 0;
+    }
+
+    public int getPlayerBountyPoints(UUID playerId) {
+        return getBountyPointsForStreak(getKillStreak(playerId));
+    }
+
+    public String getStreakTitle(int streak) {
+        if (streak >= 10) return "👑 Deus da Guerra";
+        if (streak >= 8) return "💀 Lendário";
+        if (streak >= 5) return "⚡ Imparável";
+        if (streak >= 3) return "🔥 Em Chamas";
+        return "";
+    }
+
+    public Map<UUID, Integer> getActiveBountyStreaks() {
+        Map<UUID, Integer> result = new LinkedHashMap<>();
+        for (Map.Entry<UUID, Integer> entry : playerKillStreaks.entrySet()) {
+            if (entry.getValue() >= 3) {
+                result.put(entry.getKey(), entry.getValue());
+            }
+        }
+        return result;
+    }
+
+    public void resetKillStreakOnNonPvpDeath(UUID victimId, String victimName) {
+        if (victimId == null) {
+            return;
+        }
+        int prevStreak = playerKillStreaks.getOrDefault(victimId, 0);
+        if (prevStreak > 0) {
+            playerKillStreaks.remove(victimId);
+            saveTeamsSoon();
+            if (prevStreak >= 3) {
+                Bukkit.broadcast(Component.text("💀 [KILL STREAK] ", NamedTextColor.DARK_RED, TextDecoration.BOLD)
+                        .append(Component.text(victimName != null ? victimName : "Um jogador", NamedTextColor.YELLOW, TextDecoration.BOLD))
+                        .append(Component.text(" morreu e perdeu sua sequência de " + prevStreak + " kills (recompensa encerrada).", NamedTextColor.GRAY)));
+            }
+        }
     }
 
     public int getTeamPoints(Team team) {
@@ -496,6 +570,9 @@ public class TeamManager {
         int remainingSec = getPvpKillCooldownRemainingSeconds(killerId, victimId);
         if (remainingSec > 0) {
             lastKillRewardedMap.put(pairKey, false);
+            if (playerKillStreaks.remove(victimId) != null) {
+                saveTeamsSoon();
+            }
             if (killerPlayer != null && killerPlayer.isOnline()) {
                 int mins = remainingSec / 60;
                 int secs = remainingSec % 60;
@@ -507,6 +584,11 @@ public class TeamManager {
 
         pvpKillCooldownMap.put(pairKey, System.currentTimeMillis());
         lastKillRewardedMap.put(pairKey, true);
+
+        // Captura e encerra o streak da vitima antes de atualizar
+        int victimPreviousStreak = playerKillStreaks.getOrDefault(victimId, 0);
+        int claimedBounty = getBountyPointsForStreak(victimPreviousStreak);
+        playerKillStreaks.remove(victimId);
 
         // 1. Atualiza estatisticas e +20 pontos do time do assassino
         PlayerStats killerStats = getPlayerStats(killerId);
@@ -522,6 +604,46 @@ public class TeamManager {
             Player m = Bukkit.getPlayer(memberId);
             if (m != null && m.isOnline()) {
                 m.sendMessage(killerMsg);
+            }
+        }
+
+        // 1b. Resgate de Recompensa (Bounty) caso a vitima estivesse em Kill Streak >= 3
+        if (claimedBounty > 0) {
+            killerTeam.addPoints(claimedBounty);
+            Bukkit.broadcast(Component.text("💀 [RECOMPENSA] ", NamedTextColor.DARK_RED, TextDecoration.BOLD)
+                    .append(killerTeam.getFormattedTag())
+                    .append(Component.text(" " + killerName, NamedTextColor.YELLOW, TextDecoration.BOLD))
+                    .append(Component.text(" encerrou a sequência de ", NamedTextColor.WHITE))
+                    .append(Component.text(victimPreviousStreak + " kills", NamedTextColor.RED, TextDecoration.BOLD))
+                    .append(Component.text(" de ", NamedTextColor.WHITE))
+                    .append(victimTeam.getFormattedTag())
+                    .append(Component.text(" " + victimName, NamedTextColor.WHITE, TextDecoration.BOLD))
+                    .append(Component.text(" e resgatou ", NamedTextColor.WHITE))
+                    .append(Component.text("+" + claimedBounty + " pts extras!", NamedTextColor.GOLD, TextDecoration.BOLD)));
+            if (killerPlayer != null && killerPlayer.isOnline()) {
+                killerPlayer.playSound(killerPlayer.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, SoundCategory.PLAYERS, 0.9f, 1.15f);
+            }
+        }
+
+        // 1c. Sobe o Kill Streak do assassino e anuncia novos patamares de recompensa
+        int newKillerStreak = playerKillStreaks.getOrDefault(killerId, 0) + 1;
+        playerKillStreaks.put(killerId, newKillerStreak);
+        if (newKillerStreak == 3 || newKillerStreak == 5 || newKillerStreak == 8 || newKillerStreak == 10
+                || (newKillerStreak > 10 && newKillerStreak % 5 == 0)) {
+            int nextBounty = getBountyPointsForStreak(newKillerStreak);
+            String title = getStreakTitle(newKillerStreak);
+            Bukkit.broadcast(Component.text("🔥 [KILL STREAK] ", NamedTextColor.GOLD, TextDecoration.BOLD)
+                    .append(killerTeam.getFormattedTag())
+                    .append(Component.text(" " + killerName, NamedTextColor.YELLOW, TextDecoration.BOLD))
+                    .append(Component.text(" atingiu ", NamedTextColor.WHITE))
+                    .append(Component.text(newKillerStreak + " kills seguidas ", NamedTextColor.RED, TextDecoration.BOLD))
+                    .append(Component.text("(" + title + ")! ", NamedTextColor.GOLD))
+                    .append(Component.text("Recompensa pela cabeça: +" + nextBounty + " pts!", NamedTextColor.AQUA, TextDecoration.BOLD)));
+            if (newKillerStreak >= 5) {
+                for (Player p : Bukkit.getOnlinePlayers()) {
+                    p.playSound(p.getLocation(), newKillerStreak >= 8 ? Sound.ENTITY_WITHER_SPAWN : Sound.ENTITY_PLAYER_LEVELUP,
+                            SoundCategory.MASTER, 0.35f, 1.3f);
+                }
             }
         }
 
@@ -689,6 +811,34 @@ public class TeamManager {
             }
         }
 
+        // Carrega streaks salvos; na primeira execucao apos esta atualizacao,
+        // qualquer jogador que ja tenha kills > 0 e deaths == 0 recebe automaticamente esse valor como streak inicial!
+        playerKillStreaks.clear();
+        streaksMigrated = storageConfig.getBoolean("streaks-migrated", false);
+        ConfigurationSection streaksSection = storageConfig.getConfigurationSection("streaks");
+        if (streaksSection != null) {
+            for (String uuidStr : streaksSection.getKeys(false)) {
+                try {
+                    UUID playerId = UUID.fromString(uuidStr);
+                    int streak = streaksSection.getInt(uuidStr, 0);
+                    if (streak > 0) {
+                        playerKillStreaks.put(playerId, streak);
+                    }
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+        }
+        if (!streaksMigrated) {
+            for (Map.Entry<UUID, PlayerStats> entry : playerStatsMap.entrySet()) {
+                PlayerStats ps = entry.getValue();
+                if (ps.deaths() == 0 && ps.kills() > 0 && !playerKillStreaks.containsKey(entry.getKey())) {
+                    playerKillStreaks.put(entry.getKey(), ps.kills());
+                }
+            }
+            streaksMigrated = true;
+            saveTeamsSoon();
+        }
+
         ConfigurationSection teamsSection = storageConfig.getConfigurationSection("teams");
         if (teamsSection == null) {
             return;
@@ -784,6 +934,12 @@ public class TeamManager {
             String path = "stats." + entry.getKey();
             storageConfig.set(path + ".kills", entry.getValue().kills());
             storageConfig.set(path + ".deaths", entry.getValue().deaths());
+        }
+        storageConfig.set("streaks-migrated", streaksMigrated);
+        for (Map.Entry<UUID, Integer> entry : playerKillStreaks.entrySet()) {
+            if (entry.getValue() > 0) {
+                storageConfig.set("streaks." + entry.getKey(), entry.getValue());
+            }
         }
         storageConfig.set("authorized-leaders", new ArrayList<>(authorizedLeaders));
         try {

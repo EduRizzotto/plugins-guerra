@@ -8,11 +8,29 @@ import com.eduardo.teams.aura.AuraCommand;
 import com.eduardo.teams.aura.AuraGui;
 import com.eduardo.teams.aura.AuraListener;
 import com.eduardo.teams.aura.AuraManager;
+import com.eduardo.teams.bankheist.BankHeistCommand;
+import com.eduardo.teams.bankheist.BankHeistListener;
+import com.eduardo.teams.bankheist.BankHeistManager;
 import com.eduardo.teams.battleroyale.BattleRoyaleCommand;
 import com.eduardo.teams.battleroyale.BattleRoyaleListener;
 import com.eduardo.teams.battleroyale.BattleRoyaleManager;
 import com.eduardo.teams.bifrost.BifrostListener;
 import com.eduardo.teams.bifrost.BifrostManager;
+import com.eduardo.teams.bloodmoon.BloodMoonCommand;
+import com.eduardo.teams.bloodmoon.BloodMoonListener;
+import com.eduardo.teams.bloodmoon.BloodMoonManager;
+import com.eduardo.teams.boatrace.BoatRaceCommand;
+import com.eduardo.teams.boatrace.BoatRaceListener;
+import com.eduardo.teams.boatrace.BoatRaceManager;
+import com.eduardo.teams.horserace.HorseRaceCommand;
+import com.eduardo.teams.horserace.HorseRaceListener;
+import com.eduardo.teams.horserace.HorseRaceManager;
+import com.eduardo.teams.skyhunt.SkyHuntCommand;
+import com.eduardo.teams.skyhunt.SkyHuntListener;
+import com.eduardo.teams.skyhunt.SkyHuntManager;
+import com.eduardo.teams.spidernest.SpiderNestCommand;
+import com.eduardo.teams.spidernest.SpiderNestListener;
+import com.eduardo.teams.spidernest.SpiderNestManager;
 import com.eduardo.teams.base.BaseCommand;
 import com.eduardo.teams.base.BaseListener;
 import com.eduardo.teams.base.BaseManager;
@@ -20,6 +38,7 @@ import com.eduardo.teams.board.PlacarCommand;
 import com.eduardo.teams.board.RankCommand;
 import com.eduardo.teams.board.WallBoardListener;
 import com.eduardo.teams.board.WallBoardManager;
+import com.eduardo.teams.command.BountyCommand;
 import com.eduardo.teams.command.LeaderCommand;
 import com.eduardo.teams.command.TeamCommand;
 import com.eduardo.teams.compass.EventCompassListener;
@@ -74,6 +93,8 @@ import com.eduardo.teams.relic.RelicManager;
 import com.eduardo.teams.sabotage.SabotageCommand;
 import com.eduardo.teams.sabotage.SabotageListener;
 import com.eduardo.teams.sabotage.SabotageManager;
+import com.eduardo.teams.schedule.AutoEventCommand;
+import com.eduardo.teams.schedule.AutoEventScheduler;
 import com.eduardo.teams.voice.TeamVoicechatIntegration;
 import com.eduardo.teams.zone.ZoneCommand;
 import com.eduardo.teams.zone.ZoneListener;
@@ -112,6 +133,13 @@ public final class TeamsPlugin extends JavaPlugin {
     private ConvoyManager convoyManager;
     private MeteorShowerManager meteorShowerManager;
     private SabotageManager sabotageManager;
+    private BloodMoonManager bloodMoonManager;
+    private HorseRaceManager horseRaceManager;
+    private BoatRaceManager boatRaceManager;
+    private BankHeistManager bankHeistManager;
+    private SpiderNestManager spiderNestManager;
+    private SkyHuntManager skyHuntManager;
+    private AutoEventScheduler autoEventScheduler;
     private PvpManager pvpManager;
     private CombatListener combatListener;
 
@@ -379,6 +407,13 @@ public final class TeamsPlugin extends JavaPlugin {
             rankCmd.setTabCompleter(rankCommand);
         }
 
+        BountyCommand bountyCommand = new BountyCommand(this.teamManager);
+        PluginCommand recompensasCmd = getCommand("recompensas");
+        if (recompensasCmd != null) {
+            recompensasCmd.setExecutor(bountyCommand);
+            recompensasCmd.setTabCompleter(bountyCommand);
+        }
+
         this.convoyManager = new ConvoyManager(this, this.teamManager, this.trackerHornManager);
         this.convoyManager.setCompassManager(this.compassManager);
         this.convoyManager.setZoneManager(this.zoneManager);
@@ -410,6 +445,80 @@ public final class TeamsPlugin extends JavaPlugin {
         if (sabotageCmd != null) {
             sabotageCmd.setExecutor(sabotageCommand);
             sabotageCmd.setTabCompleter(sabotageCommand);
+        }
+
+        this.bloodMoonManager = new BloodMoonManager(this, this.teamManager);
+        this.bloodMoonManager.setCompassManager(this.compassManager);
+        this.bloodMoonManager.setZoneManager(this.zoneManager);
+        this.bloodMoonManager.setBaseManager(this.baseManager);
+        BloodMoonCommand bloodMoonCommand = new BloodMoonCommand(this.bloodMoonManager);
+        PluginCommand bloodMoonCmd = getCommand("luadesangue");
+        if (bloodMoonCmd != null) {
+            bloodMoonCmd.setExecutor(bloodMoonCommand);
+            bloodMoonCmd.setTabCompleter(bloodMoonCommand);
+        }
+
+        this.horseRaceManager = new HorseRaceManager(this, this.teamManager);
+        this.horseRaceManager.setCompassManager(this.compassManager);
+        this.horseRaceManager.setZoneManager(this.zoneManager);
+        this.horseRaceManager.setBaseManager(this.baseManager);
+        HorseRaceCommand horseRaceCommand = new HorseRaceCommand(this.horseRaceManager);
+        PluginCommand horseRaceCmd = getCommand("corrida");
+        if (horseRaceCmd != null) {
+            horseRaceCmd.setExecutor(horseRaceCommand);
+            horseRaceCmd.setTabCompleter(horseRaceCommand);
+        }
+
+        this.boatRaceManager = new BoatRaceManager(this, this.teamManager);
+        this.boatRaceManager.setCompassManager(this.compassManager);
+        this.boatRaceManager.setZoneManager(this.zoneManager);
+        this.boatRaceManager.setBaseManager(this.baseManager);
+        BoatRaceCommand boatRaceCommand = new BoatRaceCommand(this.boatRaceManager);
+        PluginCommand barcosCmd = getCommand("barcos");
+        if (barcosCmd != null) {
+            barcosCmd.setExecutor(boatRaceCommand);
+            barcosCmd.setTabCompleter(boatRaceCommand);
+        }
+
+        this.bankHeistManager = new BankHeistManager(this, this.teamManager);
+        this.bankHeistManager.setCompassManager(this.compassManager);
+        this.bankHeistManager.setZoneManager(this.zoneManager);
+        this.bankHeistManager.setBaseManager(this.baseManager);
+        BankHeistCommand bankHeistCommand = new BankHeistCommand(this.bankHeistManager);
+        PluginCommand bancoCmd = getCommand("banco");
+        if (bancoCmd != null) {
+            bancoCmd.setExecutor(bankHeistCommand);
+            bancoCmd.setTabCompleter(bankHeistCommand);
+        }
+
+        this.spiderNestManager = new SpiderNestManager(this, this.teamManager);
+        this.spiderNestManager.setCompassManager(this.compassManager);
+        this.spiderNestManager.setZoneManager(this.zoneManager);
+        this.spiderNestManager.setBaseManager(this.baseManager);
+        SpiderNestCommand spiderNestCommand = new SpiderNestCommand(this.spiderNestManager);
+        PluginCommand aranhaCmd = getCommand("aranha");
+        if (aranhaCmd != null) {
+            aranhaCmd.setExecutor(spiderNestCommand);
+            aranhaCmd.setTabCompleter(spiderNestCommand);
+        }
+
+        this.skyHuntManager = new SkyHuntManager(this, this.teamManager);
+        this.skyHuntManager.setCompassManager(this.compassManager);
+        this.skyHuntManager.setZoneManager(this.zoneManager);
+        this.skyHuntManager.setBaseManager(this.baseManager);
+        SkyHuntCommand skyHuntCommand = new SkyHuntCommand(this.skyHuntManager);
+        PluginCommand alvosCmd = getCommand("alvos");
+        if (alvosCmd != null) {
+            alvosCmd.setExecutor(skyHuntCommand);
+            alvosCmd.setTabCompleter(skyHuntCommand);
+        }
+
+        this.autoEventScheduler = new AutoEventScheduler(this, this.teamManager);
+        AutoEventCommand autoEventCommand = new AutoEventCommand(this.autoEventScheduler);
+        PluginCommand eventosCmd = getCommand("eventos");
+        if (eventosCmd != null) {
+            eventosCmd.setExecutor(autoEventCommand);
+            eventosCmd.setTabCompleter(autoEventCommand);
         }
 
         TrackerHornListener hornListener = new TrackerHornListener(this.trackerHornManager, this.teamManager);
@@ -448,6 +557,12 @@ public final class TeamsPlugin extends JavaPlugin {
         pm.registerEvents(new ConvoyListener(this.convoyManager), this);
         pm.registerEvents(new MeteorShowerListener(this.meteorShowerManager), this);
         pm.registerEvents(new SabotageListener(this, this.sabotageManager), this);
+        pm.registerEvents(new BloodMoonListener(this.bloodMoonManager), this);
+        pm.registerEvents(new HorseRaceListener(this.horseRaceManager), this);
+        pm.registerEvents(new BoatRaceListener(this.boatRaceManager), this);
+        pm.registerEvents(new BankHeistListener(this.bankHeistManager), this);
+        pm.registerEvents(new SpiderNestListener(this.spiderNestManager), this);
+        pm.registerEvents(new SkyHuntListener(this.skyHuntManager), this);
         pm.registerEvents(new EventCompassListener(this.compassManager, null), this);
 
         BukkitVoicechatService vcService = getServer().getServicesManager().load(BukkitVoicechatService.class);
@@ -482,6 +597,7 @@ public final class TeamsPlugin extends JavaPlugin {
     }
 
     public TeamManager getTeamManager() { return this.teamManager; }
+    public AirDropManager getAirDropManager() { return this.airDropManager; }
     public HuntManager getHuntManager() { return this.huntManager; }
     public RelicManager getRelicManager() { return this.relicManager; }
     public CtfManager getCtfManager() { return this.ctfManager; }
@@ -490,11 +606,20 @@ public final class TeamsPlugin extends JavaPlugin {
     public ConvoyManager getConvoyManager() { return this.convoyManager; }
     public MeteorShowerManager getMeteorShowerManager() { return this.meteorShowerManager; }
     public SabotageManager getSabotageManager() { return this.sabotageManager; }
+    public BloodMoonManager getBloodMoonManager() { return this.bloodMoonManager; }
+    public HorseRaceManager getHorseRaceManager() { return this.horseRaceManager; }
+    public BoatRaceManager getBoatRaceManager() { return this.boatRaceManager; }
+    public BankHeistManager getBankHeistManager() { return this.bankHeistManager; }
+    public SpiderNestManager getSpiderNestManager() { return this.spiderNestManager; }
+    public SkyHuntManager getSkyHuntManager() { return this.skyHuntManager; }
     public DimensionLockManager getDimensionLockManager() { return this.dimensionLockManager; }
     public BifrostManager getBifrostManager() { return this.bifrostManager; }
 
     @Override
     public void onDisable() {
+        if (this.autoEventScheduler != null) {
+            this.autoEventScheduler.shutdown();
+        }
         if (this.combatListener != null) {
             this.combatListener.shutdown();
         }
@@ -518,6 +643,24 @@ public final class TeamsPlugin extends JavaPlugin {
         }
         if (this.sabotageManager != null) {
             this.sabotageManager.shutdown();
+        }
+        if (this.bloodMoonManager != null) {
+            this.bloodMoonManager.shutdown();
+        }
+        if (this.horseRaceManager != null) {
+            this.horseRaceManager.shutdown();
+        }
+        if (this.boatRaceManager != null) {
+            this.boatRaceManager.shutdown();
+        }
+        if (this.bankHeistManager != null) {
+            this.bankHeistManager.shutdown();
+        }
+        if (this.spiderNestManager != null) {
+            this.spiderNestManager.shutdown();
+        }
+        if (this.skyHuntManager != null) {
+            this.skyHuntManager.shutdown();
         }
         if (this.doomManager != null) {
             this.doomManager.shutdown();

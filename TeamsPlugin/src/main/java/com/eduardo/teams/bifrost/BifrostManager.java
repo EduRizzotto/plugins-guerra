@@ -4,6 +4,8 @@ import com.eduardo.teams.TeamsPlugin;
 import com.eduardo.teams.battleroyale.BattleRoyaleManager;
 import com.eduardo.teams.ctf.CtfManager;
 import com.eduardo.teams.dimension.DimensionLockManager;
+import com.eduardo.teams.boatrace.BoatRaceManager;
+import com.eduardo.teams.horserace.HorseRaceManager;
 import com.eduardo.teams.manager.TeamManager;
 import com.eduardo.teams.relic.RelicManager;
 import com.eduardo.teams.sabotage.SabotageManager;
@@ -275,6 +277,14 @@ public class BifrostManager {
         SabotageManager sabotage = plugin.getSabotageManager();
         if (sabotage != null && sabotage.isCarrier(player.getUniqueId())) {
             return "Você não pode usar a Bifrost enquanto carrega a Bomba da Sabotagem!";
+        }
+        HorseRaceManager horseRace = plugin.getHorseRaceManager();
+        if (horseRace != null && horseRace.isParticipant(player.getUniqueId())) {
+            return "Você não pode usar a Bifrost durante a Corrida de Cavalos!";
+        }
+        BoatRaceManager boatRace = plugin.getBoatRaceManager();
+        if (boatRace != null && boatRace.isParticipant(player.getUniqueId())) {
+            return "Você não pode usar a Bifrost durante a Corrida de Barcos!";
         }
 
         // Durante o Battle Royale, impede teleportar para fora da zona segura (ou outra dimensao)

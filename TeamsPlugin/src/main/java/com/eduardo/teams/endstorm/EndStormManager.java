@@ -1009,7 +1009,7 @@ public class EndStormManager {
             world.dropItemNaturally(dropLoc, new ItemStack(Material.ENDER_PEARL, 12));
             world.dropItemNaturally(dropLoc, new ItemStack(Material.SHULKER_SHELL, 4));
             world.dropItemNaturally(dropLoc, new ItemStack(Material.GOLDEN_APPLE, 4));
-            world.dropItemNaturally(dropLoc, new ItemStack(Material.DIAMOND, 8));
+            world.dropItemNaturally(dropLoc, new ItemStack(Material.DIAMOND, 24));
             world.dropItemNaturally(dropLoc, new ItemStack(Material.DRAGON_BREATH, 3));
             world.dropItemNaturally(dropLoc, new ItemStack(Material.EXPERIENCE_BOTTLE, 16));
         }

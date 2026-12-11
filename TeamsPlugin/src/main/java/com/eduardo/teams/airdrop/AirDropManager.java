@@ -863,8 +863,8 @@ public class AirDropManager {
     private ItemStack rollCommonItem(ThreadLocalRandom rng) {
         int choice = rng.nextInt(5);
         return switch (choice) {
-            case 0 -> new ItemStack(Material.IRON_INGOT, rng.nextInt(6, 15));      // 6-14 Ferros
-            case 1 -> new ItemStack(Material.GOLD_INGOT, rng.nextInt(4, 11));      // 4-10 Ouros
+            case 0 -> new ItemStack(Material.IRON_INGOT, rng.nextInt(18, 43));     // 18-42 Ferros (3x)
+            case 1 -> new ItemStack(Material.GOLD_INGOT, rng.nextInt(12, 31));     // 12-30 Ouros (3x)
             case 2 -> new ItemStack(Material.COOKED_BEEF, rng.nextInt(8, 17));     // 8-16 Bifes Assados
             case 3 -> new ItemStack(Material.ENDER_PEARL, rng.nextInt(3, 7));      // 3-6 Perolas do Ender
             default -> new ItemStack(Material.ARROW, rng.nextInt(12, 25));         // 12-24 Flechas
@@ -874,7 +874,7 @@ public class AirDropManager {
     private ItemStack rollUncommonItem(ThreadLocalRandom rng) {
         int choice = rng.nextInt(5);
         return switch (choice) {
-            case 0 -> new ItemStack(Material.DIAMOND, rng.nextInt(2, 6));          // 2-5 Diamantes
+            case 0 -> new ItemStack(Material.DIAMOND, rng.nextInt(6, 16));         // 6-15 Diamantes (3x)
             case 1 -> new ItemStack(Material.GOLDEN_APPLE, rng.nextInt(1, 3));     // 1-2 Macas Douradas
             case 2 -> new ItemStack(Material.EXPERIENCE_BOTTLE, rng.nextInt(8, 17)); // 8-16 Frascos de XP
             case 3 -> createRandomSplashPotion(rng);                               // 1 Pocao Arremessavel

@@ -1021,7 +1021,7 @@ public class NetherStormManager {
             world.dropItemNaturally(dropLoc, new ItemStack(Material.BLAZE_ROD, 8));
             world.dropItemNaturally(dropLoc, new ItemStack(Material.NETHER_WART, 16));
             world.dropItemNaturally(dropLoc, new ItemStack(Material.GOLDEN_APPLE, 4));
-            world.dropItemNaturally(dropLoc, new ItemStack(Material.GOLD_INGOT, 16));
+            world.dropItemNaturally(dropLoc, new ItemStack(Material.GOLD_INGOT, 48));
             world.dropItemNaturally(dropLoc, new ItemStack(Material.EXPERIENCE_BOTTLE, 16));
         }
 
@@ -1060,12 +1060,12 @@ public class NetherStormManager {
         if (guardian instanceof Blaze) {
             drops.add(new ItemStack(Material.BLAZE_ROD, rng.nextInt(1, 3)));
         } else if (guardian instanceof WitherSkeleton) {
-            drops.add(new ItemStack(Material.COAL, rng.nextInt(1, 4)));
+            drops.add(new ItemStack(Material.COAL, rng.nextInt(3, 10)));
             if (rng.nextDouble() < 0.35) {
                 drops.add(new ItemStack(Material.BLAZE_POWDER, rng.nextInt(1, 3)));
             }
         } else if (guardian instanceof PiglinBrute) {
-            drops.add(new ItemStack(Material.GOLD_INGOT, rng.nextInt(2, 5)));
+            drops.add(new ItemStack(Material.GOLD_INGOT, rng.nextInt(6, 13)));
             if (rng.nextDouble() < 0.25) {
                 drops.add(new ItemStack(Material.GOLDEN_APPLE, 1));
             }

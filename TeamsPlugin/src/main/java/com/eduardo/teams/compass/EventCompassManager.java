@@ -43,6 +43,12 @@ public class EventCompassManager {
         CONVOY("convoy", "🧭 Bússola: Comboio de Suprimentos", NamedTextColor.GOLD),
         METEOR_SHOWER("meteor_shower", "🧭 Bússola: Chuva de Meteoros", NamedTextColor.RED),
         SABOTAGE("sabotage", "🧭 Bússola: Sabotagem", NamedTextColor.RED),
+        BLOOD_MOON("blood_moon", "🧭 Bússola: Lua de Sangue", NamedTextColor.DARK_RED),
+        HORSE_RACE("horse_race", "🧭 Bússola: Corrida de Cavalos", NamedTextColor.GOLD),
+        BOAT_RACE("boat_race", "🧭 Bússola: Corrida de Barcos no Gelo", NamedTextColor.AQUA),
+        BANK_HEIST("bank_heist", "🧭 Bússola: Roubo ao Banco", NamedTextColor.GOLD),
+        SPIDER_NEST("spider_nest", "🧭 Bússola: Ninho da Aranha Rainha", NamedTextColor.DARK_PURPLE),
+        SKY_HUNT("sky_hunt", "🧭 Bússola: Caça aos Alvos Aéreos", NamedTextColor.YELLOW),
         BATTLE_ROYALE("battle_royale", "🧭 Bússola: Zona Segura (Battle Royale)", NamedTextColor.RED);
 
         private final String id;
@@ -294,8 +300,11 @@ public class EventCompassManager {
                             : (type == CompassEventType.METEOR_SHOWER
                                     ? Component.text("🖱 Clique Direito: Trocar alvo (Meteoros)", NamedTextColor.GOLD)
                                             .decoration(TextDecoration.ITALIC, false)
-                                    : Component.text("Desaparece quando o evento terminar.", NamedTextColor.DARK_GRAY)
-                                            .decoration(TextDecoration.ITALIC, false))
+                                    : (type == CompassEventType.BLOOD_MOON
+                                            ? Component.text("🖱 Clique Direito: Trocar alvo (Altar #1 / #2)", NamedTextColor.GOLD)
+                                                    .decoration(TextDecoration.ITALIC, false)
+                                            : Component.text("Desaparece quando o evento terminar.", NamedTextColor.DARK_GRAY)
+                                                    .decoration(TextDecoration.ITALIC, false)))
             ));
 
             stack.setItemMeta(meta);

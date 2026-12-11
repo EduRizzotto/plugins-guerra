@@ -202,7 +202,7 @@ public class MeteorShowerManager {
         Bukkit.broadcast(Component.text("========================================", NamedTextColor.RED, TextDecoration.BOLD));
         Bukkit.broadcast(Component.text(" ☄ CHUVA DE METEOROS INICIADA!", NamedTextColor.GOLD, TextDecoration.BOLD));
         Bukkit.broadcast(Component.text(" 💎 Os " + TOTAL_METEORS + " meteoros gigantes estão caindo AGORA em locais diferentes!", NamedTextColor.YELLOW));
-        Bukkit.broadcast(Component.text(" ⛏ Cada meteoro traz 1 Detrito Ancestral no centro (+5 pts) e minérios em volta (+3 pts)!", NamedTextColor.WHITE));
+        Bukkit.broadcast(Component.text(" ⛏ Cada meteoro traz 1 Detrito Ancestral no centro (+" + TeamManager.POINTS_METEOR_CENTRAL_CORE + " pts) e 36 minérios em volta (+" + TeamManager.POINTS_METEOR_CORE + " pt)!", NamedTextColor.WHITE));
         Bukkit.broadcast(Component.text(" 🧭 Clique DIREITO na bússola para alternar entre os meteoros!", NamedTextColor.AQUA, TextDecoration.BOLD));
         Bukkit.broadcast(Component.text("========================================", NamedTextColor.RED, TextDecoration.BOLD));
         Bukkit.broadcast(Component.empty());
@@ -276,7 +276,7 @@ public class MeteorShowerManager {
 
         spawnedCount++;
         int idx = spawnedCount;
-        MeteorSite site = new MeteorSite(idx, exactCenter, 13);
+        MeteorSite site = new MeteorSite(idx, exactCenter, 37);
         meteorSites.add(site);
 
         Bukkit.broadcast(Component.text("☄ [METEORO #" + idx + "/" + TOTAL_METEORS + "] ", NamedTextColor.RED, TextDecoration.BOLD)
@@ -434,29 +434,45 @@ public class MeteorShowerManager {
             }
         }
 
-        // 3. Coloca EXATAMENTE 1 Detrito Ancestral no centro do meteoro + minerios em volta
+        // 3. Coloca 1 Detrito Ancestral no centro + minerios comuns TRIPLICADOS (3x): 12 Diamantes + 12 Ouros + 12 Ferros
         int actualCores = 0;
 
-        // 1x Detrito Ancestral no centro exato (exposto no topo da rocha do meteoro)
+        // 1x Detrito Ancestral no centro exato da rocha do meteoro (sem triplicar netherite)
+        Block aboveCenter = w.getBlockAt(cx, cy + 1, cz);
+        if (!aboveCenter.getType().isAir() && canModifyBlock(aboveCenter)) {
+            setMeteorBlock(aboveCenter, Material.AIR, false);
+        }
         actualCores += placeCoreBlock(w, site, cx, cy, cz, Material.ANCIENT_DEBRIS,
                 TeamManager.POINTS_METEOR_CENTRAL_CORE, "Detrito Ancestral Central");
 
-        // 4x Minerios de Diamante nas laterais superiores da rocha do meteoro
-        int[][] diamondOffsets = {{2, 0, 0}, {-2, 0, 0}, {0, 0, 2}, {0, 0, -2}};
+        // 12x Minerios de Diamante nas laterais superiores da rocha do meteoro
+        int[][] diamondOffsets = {
+                {2, 0, 0}, {-2, 0, 0}, {0, 0, 2}, {0, 0, -2},
+                {2, 0, 1}, {2, 0, -1}, {-2, 0, 1}, {-2, 0, -1},
+                {1, 0, 2}, {-1, 0, 2}, {1, 0, -2}, {-1, 0, -2}
+        };
         for (int[] off : diamondOffsets) {
             actualCores += placeCoreBlock(w, site, cx + off[0], cy + off[1], cz + off[2],
                     Material.DEEPSLATE_DIAMOND_ORE, TeamManager.POINTS_METEOR_CORE, "Minério de Diamante do Meteoro");
         }
 
-        // 4x Minerios de Ouro nas diagonais da rocha do meteoro
-        int[][] goldOffsets = {{2, -1, 2}, {-2, -1, -2}, {2, -1, -2}, {-2, -1, 2}};
+        // 12x Minerios de Ouro nas diagonais e flancos da rocha do meteoro
+        int[][] goldOffsets = {
+                {2, -1, 2}, {-2, -1, -2}, {2, -1, -2}, {-2, -1, 2},
+                {3, -1, 0}, {-3, -1, 0}, {0, -1, 3}, {0, -1, -3},
+                {3, -1, 1}, {-3, -1, -1}, {1, -1, -3}, {-1, -1, 3}
+        };
         for (int[] off : goldOffsets) {
             actualCores += placeCoreBlock(w, site, cx + off[0], cy + off[1], cz + off[2],
                     Material.DEEPSLATE_GOLD_ORE, TeamManager.POINTS_METEOR_CORE, "Minério de Ouro do Meteoro");
         }
 
-        // 4x Minerios de Ferro no piso interno da cratera em volta da rocha
-        int[][] ironOffsets = {{5, 0, 0}, {-5, 0, 0}, {0, 0, 5}, {0, 0, -5}};
+        // 12x Minerios de Ferro no piso interno da cratera em volta da rocha
+        int[][] ironOffsets = {
+                {5, 0, 0}, {-5, 0, 0}, {0, 0, 5}, {0, 0, -5},
+                {4, 0, 4}, {-4, 0, -4}, {4, 0, -4}, {-4, 0, 4},
+                {6, 0, 2}, {-6, 0, -2}, {2, 0, -6}, {-2, 0, 6}
+        };
         for (int[] off : ironOffsets) {
             double dist = Math.hypot(off[0], off[2]);
             double norm = dist / 8.8;

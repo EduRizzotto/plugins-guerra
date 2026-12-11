@@ -107,6 +107,10 @@ commands:
     description: Mostra no chat o ranking de times/clas ou de jogadores PvP.
     aliases: [top]
     usage: /rank <times|jogadores>
+  recompensas:
+    description: Mostra os jogadores em Kill Streak e as recompensas (bounty) em pontos pelas cabecas deles.
+    aliases: [bounty, recompensa, streak, streaks]
+    usage: /recompensas
   comboio:
     description: Inicia ou controla o evento Comboio / Carga Escoltada (apenas OP/admin).
     aliases: [payload, carga]
@@ -119,6 +123,34 @@ commands:
     description: Inicia ou controla o evento Sabotagem com Bomba em zona neutra e Altar de Detonacao aleatorio (apenas OP/admin).
     aliases: [sabotage, bomba]
     usage: /sabotagem [iniciar|aqui|status|parar]
+  luadesangue:
+    description: Inicia ou controla o evento Lua de Sangue com 2 Altares de Entrega de Essencias (apenas OP/admin).
+    aliases: [bloodmoon, lua]
+    usage: /luadesangue [iniciar|aqui|status|parar]
+  corrida:
+    description: Evento Corrida de Cavalos com KeepInventory ligado durante o evento (/corrida entrar para jogadores).
+    aliases: [corridacavalos, horserace, cavalos]
+    usage: /corrida [entrar|sair|cavalo|iniciar|aqui|largar|status|parar]
+  barcos:
+    description: Evento Corrida de Barcos no Gelo Azul com PvP desligado (/barcos entrar para jogadores).
+    aliases: [corridabarcos, boatrace, gelo]
+    usage: /barcos [entrar|sair|barco|iniciar|aqui|largar|status|parar]
+  banco:
+    description: Inicia ou controla o evento Roubo ao Banco Central com Cofre Blindado e 4 Travas (apenas OP/admin).
+    aliases: [roubobanco, heist, cofre]
+    usage: /banco [iniciar|aqui|status|parar]
+  aranha:
+    description: Inicia ou controla o evento Ninho da Aranha Rainha Gigante (apenas OP/admin).
+    aliases: [ninhoaranha, spiderqueen, rainha]
+    usage: /aranha [iniciar|aqui|status|parar]
+  alvos:
+    description: Inicia ou controla o evento Caca aos Alvos Aereos com Torres de Arqueiro e Phantoms Dourados (apenas OP/admin).
+    aliases: [alvosaereos, phantoms, cacaalvo]
+    usage: /alvos [iniciar|aqui|status|parar]
+  eventos:
+    description: Mostra ou controla o agendador automatico de eventos (apenas OP/admin).
+    aliases: [agendador, autoeventos]
+    usage: /eventos [status|proximo|pausar|retomar]
 permissions:
   teams.admin:
     description: Permite pegar e gerenciar as molduras de placar do servidor.

@@ -258,6 +258,8 @@ public class CombatListener implements Listener {
         if (killerId != null && !killerId.equals(victim.getUniqueId())) {
             teamManager.recordPvpKillAndDeath(killerId, victim.getUniqueId());
             teamManager.clearCombatTagIfOpponent(killerId, victim.getUniqueId());
+        } else {
+            teamManager.resetKillStreakOnNonPvpDeath(victim.getUniqueId(), victim.getName());
         }
     }
 

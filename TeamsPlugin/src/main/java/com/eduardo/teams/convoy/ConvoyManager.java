@@ -814,10 +814,10 @@ public class ConvoyManager {
 
         List<ItemStack> loot = new ArrayList<>();
         // Suprimentos equilibrados (sem excesso de itens raros garantidos)
-        loot.add(new ItemStack(Material.IRON_INGOT, rng.nextInt(10, 19)));      // 10-18 Ferros
-        loot.add(new ItemStack(Material.GOLD_INGOT, rng.nextInt(6, 13)));       // 6-12 Ouros
+        loot.add(new ItemStack(Material.IRON_INGOT, rng.nextInt(30, 55)));      // 30-54 Ferros (3x)
+        loot.add(new ItemStack(Material.GOLD_INGOT, rng.nextInt(18, 37)));      // 18-36 Ouros (3x)
         loot.add(new ItemStack(Material.COOKED_BEEF, rng.nextInt(12, 21)));     // 12-20 Bifes
-        loot.add(new ItemStack(Material.DIAMOND, rng.nextInt(3, 7)));           // 3-6 Diamantes
+        loot.add(new ItemStack(Material.DIAMOND, rng.nextInt(9, 19)));          // 9-18 Diamantes (3x)
         loot.add(new ItemStack(Material.GOLDEN_APPLE, rng.nextInt(2, 4)));      // 2-3 Macas Douradas
         loot.add(new ItemStack(Material.ENDER_PEARL, rng.nextInt(3, 7)));       // 3-6 Perolas do Ender
         loot.add(new ItemStack(Material.EXPERIENCE_BOTTLE, rng.nextInt(8, 17))); // 8-16 Frascos de XP
