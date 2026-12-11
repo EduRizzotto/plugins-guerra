@@ -54,7 +54,7 @@ public class HuntManager {
         ACTIVE
     }
 
-    public static final int DAILY_HUNTS_COUNT = 2;
+    public static final int DAILY_HUNTS_COUNT = 1;
     public static final int COUNTDOWN_SECONDS = 5 * 60; // 5 minutos (300s) de aviso previo
     public static final int HUNT_DURATION_SECONDS = 30 * 60; // 30 minutos (1800s) de cacada
     public static final int COORDS_BROADCAST_INTERVAL_SECONDS = 3 * 60; // A cada 3 minutos (180s)
@@ -106,7 +106,7 @@ public class HuntManager {
     }
 
     /**
-     * Sorteia 2 horarios aleatorios para o dia atual, separados por pelo menos 2 horas.
+     * Sorteia 1 horario aleatorio por dia entre 16:00 e 23:00.
      */
     public void rollDailySchedule(LocalDate date) {
         this.scheduledDate = date;
@@ -116,27 +116,21 @@ public class HuntManager {
         ThreadLocalRandom rng = ThreadLocalRandom.current();
         int nowMinute = LocalTime.now().getHour() * 60 + LocalTime.now().getMinute();
 
-        // Janela padrao do dia: entre 10:00 (600m) e 23:00 (1380m)
-        // Se ja passou das 10:00 quando o servidor ligou, sorteia nos minutos restantes do dia
-        int startWindow = Math.max(600, nowMinute + 10);
-        int endWindow = 1410; // 23:30
+        // Janela padrao do dia: entre 16:00 (960m) e 23:00 (1380m)
+        int startWindow = Math.max(960, nowMinute + 10);
+        int endWindow = 1380; // 23:00
 
-        if (startWindow < endWindow - 90) {
-            int midWindow = (startWindow + endWindow) / 2;
-            int first = rng.nextInt(startWindow, Math.max(startWindow + 1, midWindow - 30));
-            int second = rng.nextInt(Math.min(endWindow - 1, midWindow + 30), endWindow);
-            scheduledMinutesOfDay.add(first);
-            scheduledMinutesOfDay.add(second);
+        if (startWindow <= endWindow) {
+            int chosen = (startWindow == endWindow) ? startWindow : rng.nextInt(startWindow, endWindow + 1);
+            scheduledMinutesOfDay.add(chosen);
         } else {
-            // Se o servidor ligou muito tarde da noite, agenda 2 horarios para o restante ou inicio
-            int first = Math.min(1430, nowMinute + rng.nextInt(15, 45));
-            int second = Math.min(1438, first + rng.nextInt(45, 90));
-            scheduledMinutesOfDay.add(first);
-            scheduledMinutesOfDay.add(second);
+            // Se o servidor ligou muito perto/depois das 23:00, agenda 1 horario curto antes da meia-noite
+            int fallback = Math.min(1430, nowMinute + rng.nextInt(10, 30));
+            scheduledMinutesOfDay.add(fallback);
         }
 
         Collections.sort(scheduledMinutesOfDay);
-        plugin.getLogger().info("[Cacada] Horarios aleatorios sorteados para hoje (" + date + "): " + getFormattedSchedule());
+        plugin.getLogger().info("[Cacada] Horario aleatorio sorteado para hoje (" + date + "): " + getFormattedSchedule());
     }
 
     public List<String> getFormattedSchedule() {
