@@ -76,6 +76,7 @@ import com.eduardo.teams.koth.KothListener;
 import com.eduardo.teams.koth.KothManager;
 import com.eduardo.teams.listener.CombatListener;
 import com.eduardo.teams.listener.GuiListener;
+import com.eduardo.teams.listener.KeepGearListener;
 import com.eduardo.teams.listener.PlayerChatAndJoinListener;
 import com.eduardo.teams.manager.TeamManager;
 import com.eduardo.teams.meteor.MeteorShowerCommand;
@@ -533,6 +534,7 @@ public final class TeamsPlugin extends JavaPlugin {
         PluginManager pm = Bukkit.getPluginManager();
         pm.registerEvents(new GuiListener(this.teamManager, teamGui, teamCommand), this);
         pm.registerEvents(this.combatListener, this);
+        pm.registerEvents(new KeepGearListener(this), this);
         pm.registerEvents(new PlayerChatAndJoinListener(this, this.teamManager, teamCommand), this);
         pm.registerEvents(new WallBoardListener(this, this.wallBoardManager), this);
         pm.registerEvents(hornListener, this);
