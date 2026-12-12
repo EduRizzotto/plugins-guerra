@@ -146,6 +146,9 @@ public class KeepGearListener implements Listener {
         if (item.containsEnchantment(Enchantment.VANISHING_CURSE)) {
             return false;
         }
+        if (plugin.getBifrostManager() != null && plugin.getBifrostManager().isBifrost(item)) {
+            return false;
+        }
 
         Material type = item.getType();
         String name = type.name();
