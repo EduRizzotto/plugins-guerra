@@ -534,6 +534,30 @@ public class SpiderNestManager {
             tickTask.cancel();
             tickTask = null;
         }
+
+        // Carrega os chunks do ninho antes de remover entidades para garantir que a Aranha Rainha,
+        // filhotes e holograma nunca fiquem presos em chunks descarregados quando ninguem foi ao evento.
+        if (world != null && nestCenter != null) {
+            int centerChunkX = nestCenter.getBlockX() >> 4;
+            int centerChunkZ = nestCenter.getBlockZ() >> 4;
+            for (int dx = -2; dx <= 2; dx++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    org.bukkit.Chunk chunk = world.getChunkAt(centerChunkX + dx, centerChunkZ + dz);
+                    if (!chunk.isLoaded()) {
+                        chunk.load();
+                    }
+                    for (Entity ent : chunk.getEntities()) {
+                        if (isSpiderQueen(ent) || isSpiderMinion(ent)
+                                || ent.getUniqueId().equals(queenEntityId)
+                                || ent.getUniqueId().equals(hologramId)
+                                || minionIds.contains(ent.getUniqueId())) {
+                            ent.remove();
+                        }
+                    }
+                }
+            }
+        }
+
         if (queenEntityId != null) {
             Entity q = Bukkit.getEntity(queenEntityId);
             if (q != null && q.isValid()) q.remove();
@@ -578,6 +602,27 @@ public class SpiderNestManager {
     public void handlePlayerJoin(Player player) {
         if (active && bossBar != null && player != null) {
             player.showBossBar(bossBar);
+        }
+    }
+
+    /**
+     * Remove aranhas rainha/filhotes orfaos ao carregar qualquer chunk caso o evento nao esteja ativo
+     * (ou nao pertenca a entidade do evento ativo atual).
+     */
+    public void cleanupOrphansInChunk(org.bukkit.Chunk chunk) {
+        if (chunk == null) {
+            return;
+        }
+        for (Entity entity : chunk.getEntities()) {
+            if (isSpiderQueen(entity)) {
+                if (!active || !entity.getUniqueId().equals(queenEntityId)) {
+                    entity.remove();
+                }
+            } else if (isSpiderMinion(entity)) {
+                if (!active || !minionIds.contains(entity.getUniqueId())) {
+                    entity.remove();
+                }
+            }
         }
     }
 

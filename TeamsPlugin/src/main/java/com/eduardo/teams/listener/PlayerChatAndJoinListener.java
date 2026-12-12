@@ -14,6 +14,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerCommandSendEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -44,6 +45,16 @@ public class PlayerChatAndJoinListener implements Listener {
         if (joinMsg != null) {
             event.joinMessage(XaeroWaypointUtil.appendFairPlayCode(joinMsg));
         }
+
+        // Reenvia o Fair-Play apos 1s e 5s para garantir aplicacao mesmo apos nLogin / carregamento do cliente
+        Bukkit.getScheduler().runTaskLater(plugin, () -> XaeroWaypointUtil.sendFairPlayCode(player), 20L);
+        Bukkit.getScheduler().runTaskLater(plugin, () -> XaeroWaypointUtil.sendFairPlayCode(player), 100L);
+    }
+
+    @EventHandler
+    public void onChangedWorld(PlayerChangedWorldEvent event) {
+        Player player = event.getPlayer();
+        Bukkit.getScheduler().runTaskLater(plugin, () -> XaeroWaypointUtil.sendFairPlayCode(player), 10L);
     }
 
     @EventHandler

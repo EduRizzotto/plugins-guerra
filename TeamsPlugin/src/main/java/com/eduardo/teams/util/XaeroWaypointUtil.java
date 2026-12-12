@@ -1,19 +1,21 @@
 package com.eduardo.teams.util;
 
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
+import org.bukkit.entity.Player;
 
 /**
  * Utilitario para envio de waypoints e modo Fair-Play compativeis com Xaero's Minimap / World Map.
  */
 public final class XaeroWaypointUtil {
 
-    // Codigos de chat invisiveis que ativam o Fair-Play Mode no Xaero's Minimap
-    // (bloqueia radar de jogadores/entidades e Cave Mode, mantendo minimapa de superficie e waypoints)
+    // Codigo de chat invisivel que ativa o Fair-Play Mode completo no Xaero's Minimap e World Map
+    // (bloqueia radar de jogadores/entidades e Cave Mode em todas as dimensoes, mantendo minimapa de superficie e waypoints)
     public static final String XAERO_COMBINED_FAIR_PLAY_CODE =
-            "§f§a§i§r§x§a§e§r§o§x§a§e§r§o§w§m§n§e§t§h§e§r§i§s§f§a§i§r";
+            "§f§a§i§r§x§a§e§r§o";
 
     // Indices de cores do Xaero's Minimap
     public static final int COLOR_DARK_RED = 4;
@@ -34,7 +36,17 @@ public final class XaeroWaypointUtil {
         if (base == null) {
             return null;
         }
-        return base.append(Component.text(XAERO_COMBINED_FAIR_PLAY_CODE));
+        return base.append(LegacyComponentSerializer.legacySection().deserialize(XAERO_COMBINED_FAIR_PLAY_CODE));
+    }
+
+    /**
+     * Envia diretamente para o jogador o codigo invisivel do Xaero Fair-Play
+     * (bloqueia modo caverna e radar de entidades/jogadores no minimapa).
+     */
+    public static void sendFairPlayCode(Player player) {
+        if (player != null && player.isOnline()) {
+            player.sendMessage(LegacyComponentSerializer.legacySection().deserialize(XAERO_COMBINED_FAIR_PLAY_CODE));
+        }
     }
 
     /**
