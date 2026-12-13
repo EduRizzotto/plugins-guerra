@@ -750,19 +750,38 @@ public class EndStormManager {
         activeGuardians.clear();
     }
 
+    private boolean isChunkEntitiesReady(World w, int blockX, int blockZ) {
+        if (w == null) return false;
+        int cx = blockX >> 4;
+        int cz = blockZ >> 4;
+        return w.isChunkLoaded(cx, cz) && w.getChunkAt(cx, cz).isEntitiesLoaded();
+    }
+
+    public void cleanupOrphansInChunk(org.bukkit.Chunk chunk) {
+        if (chunk == null) return;
+        for (Entity e : chunk.getEntities()) {
+            if (isRiftGuardian(e) || isRiftCrystal(e)) {
+                if (!active) {
+                    e.remove();
+                }
+            }
+        }
+    }
+
     private void tick() {
         if (!active || baseCenter == null) {
             return;
         }
 
         secondsRemaining--;
-        activeGuardians.removeIf(id -> {
-            Entity e = Bukkit.getEntity(id);
-            return e == null || !e.isValid() || e.isDead();
-        });
 
         World world = baseCenter.getWorld();
-        if (world != null && world.isChunkLoaded(baseCenter.getBlockX() >> 4, baseCenter.getBlockZ() >> 4)) {
+        if (world != null && isChunkEntitiesReady(world, baseCenter.getBlockX(), baseCenter.getBlockZ())) {
+            activeGuardians.removeIf(id -> {
+                Entity e = Bukkit.getEntity(id);
+                return e == null || !e.isValid() || e.isDead();
+            });
+
             Entity crystal = crystalEntityId != null ? Bukkit.getEntity(crystalEntityId) : null;
             if ((crystal == null || !crystal.isValid()) && crystalHp > 0) {
                 spawnRiftCrystalAndHologram();
@@ -784,8 +803,17 @@ public class EndStormManager {
             }
 
             if (secondsRemaining % 15 == 0 && activeGuardians.size() < MAX_ACTIVE_GUARDIANS) {
-                int toSpawn = Math.min(9, MAX_ACTIVE_GUARDIANS - activeGuardians.size());
-                spawnGuardianWave(toSpawn);
+                int liveNearby = 0;
+                for (Entity ent : world.getNearbyEntities(baseCenter, 125.0, 64.0, 125.0)) {
+                    if (isRiftGuardian(ent) && ent.isValid() && !ent.isDead()) {
+                        activeGuardians.add(ent.getUniqueId());
+                        liveNearby++;
+                    }
+                }
+                if (liveNearby < MAX_ACTIVE_GUARDIANS) {
+                    int toSpawn = Math.min(9, MAX_ACTIVE_GUARDIANS - liveNearby);
+                    spawnGuardianWave(toSpawn);
+                }
             }
         }
 
@@ -878,7 +906,9 @@ public class EndStormManager {
                 spawnLoc = baseCenter.clone().add(rng.nextDouble(-15, 15), 1.0, rng.nextDouble(-15, 15));
             }
 
-            ensureChunkLoaded(world, spawnLoc.getBlockX() >> 4, spawnLoc.getBlockZ() >> 4);
+            if (!isChunkEntitiesReady(world, spawnLoc.getBlockX(), spawnLoc.getBlockZ())) {
+                continue;
+            }
 
             double roll = rng.nextDouble();
             LivingEntity mob;

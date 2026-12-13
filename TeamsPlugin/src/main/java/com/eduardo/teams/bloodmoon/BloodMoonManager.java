@@ -746,6 +746,13 @@ public class BloodMoonManager {
             }
         }
         spawnedBloodMobs.clear();
+        if (world != null) {
+            for (Entity e : world.getEntities()) {
+                if (isBloodMoonMob(e)) {
+                    e.remove();
+                }
+            }
+        }
 
         // Remove hologramas
         for (BloodAltar a : altars) {

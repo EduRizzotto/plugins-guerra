@@ -18,6 +18,7 @@ import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityTeleportEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.world.EntitiesLoadEvent;
 
 /**
  * Listener para o evento Tempestade do End (/tempestadeend).
@@ -29,6 +30,11 @@ public class EndStormListener implements Listener {
 
     public EndStormListener(EndStormManager stormManager) {
         this.stormManager = stormManager;
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onEntitiesLoad(EntitiesLoadEvent event) {
+        stormManager.cleanupOrphansInChunk(event.getChunk());
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)

@@ -14,6 +14,7 @@ import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.world.EntitiesLoadEvent;
 
 /**
  * Listener para o evento Tempestade do Nether (/tempestadenether).
@@ -25,6 +26,11 @@ public class NetherStormListener implements Listener {
 
     public NetherStormListener(NetherStormManager stormManager) {
         this.stormManager = stormManager;
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onEntitiesLoad(EntitiesLoadEvent event) {
+        stormManager.cleanupOrphansInChunk(event.getChunk());
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)

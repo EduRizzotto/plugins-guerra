@@ -681,6 +681,14 @@ public class BoatRaceManager {
             }
         }
         allSpawnedBoats.clear();
+        if (world != null) {
+            for (Entity e : world.getEntities()) {
+                if (isRaceBoat(e)) {
+                    e.eject();
+                    e.remove();
+                }
+            }
+        }
         playerBoatMap.clear();
         boatRespawnCooldowns.clear();
 

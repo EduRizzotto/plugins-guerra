@@ -414,7 +414,7 @@ public class BankHeistManager {
         }
         secondsRemaining--;
 
-        if (isChunkLoaded(bankCenter)) {
+        if (isChunkLoaded(bankCenter) && bankCenter.getChunk().isEntitiesLoaded()) {
             for (Location lockLoc : activeLockBlocks.keySet()) {
                 world.spawnParticle(Particle.FLAME, lockLoc.clone().add(0.5, 0.7, 0.5), 3, 0.25, 0.25, 0.25, 0.01);
             }
@@ -452,6 +452,27 @@ public class BankHeistManager {
         if (tickTask != null) {
             tickTask.cancel();
             tickTask = null;
+        }
+
+        if (world != null && bankCenter != null) {
+            int cx = bankCenter.getBlockX() >> 4;
+            int cz = bankCenter.getBlockZ() >> 4;
+            for (int dx = -2; dx <= 2; dx++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    org.bukkit.Chunk ch = world.getChunkAt(cx + dx, cz + dz);
+                    if (!ch.isLoaded()) {
+                        ch.load();
+                    }
+                    for (Entity ent : ch.getEntities()) {
+                        if (isBankGuard(ent) || spawnedGuards.contains(ent.getUniqueId())
+                                || lockHolograms.containsValue(ent.getUniqueId())
+                                || ent.getUniqueId().equals(vaultHologramId)
+                                || ent.getUniqueId().equals(entranceHologramId)) {
+                            ent.remove();
+                        }
+                    }
+                }
+            }
         }
 
         for (UUID gId : spawnedGuards) {
@@ -510,6 +531,21 @@ public class BankHeistManager {
         }
         if (bossBar != null) {
             player.showBossBar(bossBar);
+        }
+    }
+
+    public boolean isBankGuard(Entity entity) {
+        return entity != null && entity.getPersistentDataContainer().has(bankGuardKey, PersistentDataType.BYTE);
+    }
+
+    public void cleanupOrphansInChunk(org.bukkit.Chunk chunk) {
+        if (chunk == null || active) {
+            return;
+        }
+        for (Entity e : chunk.getEntities()) {
+            if (isBankGuard(e)) {
+                e.remove();
+            }
         }
     }
 

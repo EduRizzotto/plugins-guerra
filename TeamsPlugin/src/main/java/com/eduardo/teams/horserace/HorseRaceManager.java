@@ -659,6 +659,14 @@ public class HorseRaceManager {
             }
         }
         allSpawnedHorses.clear();
+        if (world != null) {
+            for (Entity e : world.getEntities()) {
+                if (isRaceHorse(e)) {
+                    e.eject();
+                    e.remove();
+                }
+            }
+        }
         playerHorseMap.clear();
         horseRespawnCooldowns.clear();
 
