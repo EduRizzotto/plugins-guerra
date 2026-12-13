@@ -259,11 +259,31 @@ public class SkyHuntManager {
 
     private void ensureMinimumPhantoms() {
         if (!active || world == null || arenaCenter == null) return;
+        // CRITICO: nunca checa/spawna Phantoms enquanto o chunk da arena estiver descarregado,
+        // senao Bukkit.getEntity(id) retorna null e spawna 10 Phantoms novos por segundo infinitamente!
+        if (!isChunkLoaded(arenaCenter) || !arenaCenter.getChunk().isEntitiesLoaded()) {
+            return;
+        }
+
+        // Sincroniza IDs vivos reais na area para evitar qualquer duplicacao ou acumulo
+        int liveNormals = 0;
+        for (Entity nearby : world.getNearbyEntities(arenaCenter, 50.0, 64.0, 50.0)) {
+            if (nearby instanceof Phantom ph && ph.isValid() && !ph.isDead()) {
+                if (isNormalTarget(ph)) {
+                    activePhantomIds.add(ph.getUniqueId());
+                    liveNormals++;
+                } else if (isBossTarget(ph)) {
+                    activePhantomIds.add(ph.getUniqueId());
+                }
+            }
+        }
+
         activePhantomIds.removeIf(id -> {
             Entity e = Bukkit.getEntity(id);
             return e == null || !e.isValid() || e.isDead();
         });
-        int missing = DESIRED_ACTIVE_PHANTOMS - activePhantomIds.size();
+
+        int missing = DESIRED_ACTIVE_PHANTOMS - liveNormals;
         for (int i = 0; i < missing; i++) {
             spawnTargetPhantom(false);
         }
@@ -271,6 +291,9 @@ public class SkyHuntManager {
 
     private void spawnTargetPhantom(boolean boss) {
         if (world == null || arenaCenter == null) return;
+        if (!isChunkLoaded(arenaCenter) || !arenaCenter.getChunk().isEntitiesLoaded()) {
+            return;
+        }
         ThreadLocalRandom rng = ThreadLocalRandom.current();
         double angle = rng.nextDouble(0, Math.PI * 2);
         double dist = rng.nextDouble(8.0, 22.0);
@@ -379,8 +402,23 @@ public class SkyHuntManager {
 
         secondsUntilBoss--;
         if (secondsUntilBoss <= 0 && secondsRemaining > 30) {
-            secondsUntilBoss = BOSS_SPAWN_INTERVAL_SECONDS;
-            spawnTargetPhantom(true);
+            if (isChunkLoaded(arenaCenter) && arenaCenter.getChunk().isEntitiesLoaded()) {
+                // Limita a no maximo 2 Phantoms Imperadores vivos ao mesmo tempo
+                int liveBosses = 0;
+                for (Entity nearby : world.getNearbyEntities(arenaCenter, 55.0, 64.0, 55.0)) {
+                    if (nearby instanceof Phantom ph && ph.isValid() && !ph.isDead() && isBossTarget(ph)) {
+                        liveBosses++;
+                    }
+                }
+                if (liveBosses < 2) {
+                    secondsUntilBoss = BOSS_SPAWN_INTERVAL_SECONDS;
+                    spawnTargetPhantom(true);
+                } else {
+                    secondsUntilBoss = 15;
+                }
+            } else {
+                secondsUntilBoss = 10;
+            }
         }
 
         // Mantem todos os Phantoms orbitando perto da Arena e com rastro dourado!
@@ -466,6 +504,25 @@ public class SkyHuntManager {
         }
         activePhantomIds.clear();
 
+        // Carrega os chunks ao redor da arena antes de varrer para garantir remocao de todos os Phantoms
+        if (world != null && arenaCenter != null) {
+            int cx = arenaCenter.getBlockX() >> 4;
+            int cz = arenaCenter.getBlockZ() >> 4;
+            for (int dx = -2; dx <= 2; dx++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    org.bukkit.Chunk ch = world.getChunkAt(cx + dx, cz + dz);
+                    if (!ch.isLoaded()) {
+                        ch.load();
+                    }
+                    for (Entity ent : ch.getEntities()) {
+                        if (ent instanceof Phantom && (isNormalTarget(ent) || isBossTarget(ent))) {
+                            ent.remove();
+                        }
+                    }
+                }
+            }
+        }
+
         // Varredura garantida em todos os mundos carregados para nao deixar NENHUM Phantom do evento vivo
         for (World w : Bukkit.getWorlds()) {
             for (Phantom ph : w.getEntitiesByClass(Phantom.class)) {
@@ -512,12 +569,14 @@ public class SkyHuntManager {
     }
 
     public void handleEntitiesLoad(org.bukkit.Chunk chunk) {
-        if (active || chunk == null) {
+        if (chunk == null) {
             return;
         }
         for (Entity e : chunk.getEntities()) {
             if (e instanceof Phantom && (isNormalTarget(e) || isBossTarget(e))) {
-                e.remove();
+                if (!active || !activePhantomIds.contains(e.getUniqueId())) {
+                    e.remove();
+                }
             }
         }
     }
