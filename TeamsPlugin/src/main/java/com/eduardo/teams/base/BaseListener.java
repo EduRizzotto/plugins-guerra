@@ -10,6 +10,7 @@ import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.Tag;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.type.Dispenser;
 import org.bukkit.entity.Entity;
@@ -143,6 +144,12 @@ public class BaseListener implements Listener {
             return;
         }
 
+        if (Tag.BEDS.isTagged(type) && isEnemyBase) {
+            event.setCancelled(true);
+            player.sendMessage(Component.text("🛏 Você não pode colocar camas dentro de uma base inimiga!", NamedTextColor.RED));
+            return;
+        }
+
         if (type != Material.TNT) {
             // Qualquer outro bloco e 100% permitido!
             return;
@@ -212,6 +219,11 @@ public class BaseListener implements Listener {
             if (clickedBlock.getType() == Material.RESPAWN_ANCHOR) {
                 event.setCancelled(true);
                 player.sendMessage(Component.text("🔒 Você não pode usar Âncora de Renascimento dentro de uma base inimiga!", NamedTextColor.RED));
+                return;
+            }
+            if (Tag.BEDS.isTagged(clickedBlock.getType())) {
+                event.setCancelled(true);
+                player.sendMessage(Component.text("🛏 Você não pode usar camas dentro de uma base inimiga!", NamedTextColor.RED));
             }
         }
     }

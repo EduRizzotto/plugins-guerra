@@ -53,12 +53,14 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Gerencia o evento Capture The Flag (/capturetheflag).
- * - Gera uma bandeira da cor do time dentro da base (/base criar) de cada equipe.
- * - O jogador que roubar a bandeira de um time adversario e entrar no raio (30 blocos)
- *   da base do seu proprio time captura a bandeira: ela some e o time ganha +100 pontos.
- * - Duracao padrao: 1 hora (3600 segundos).
- * - Todo time que conseguir proteger sua bandeira ate o final ganha +200 pontos.
+ * Gerencia o evento Capture The Flag (/capturetheflag <time>).
+ * - O ADM escolhe um time que possui base criada (/base criar).
+ * - A bandeira nasce no pedestal da base do time defensor; todas as outras equipes disputam para rouba-la.
+ * - Todos recebem uma bussola apontando para a base do time defensor (clique direito alterna para o portador/bandeira caida).
+ * - Atacante precisa levar a bandeira a 200 blocos horizontais de distancia do local onde ela foi colocada (+100 pts e vitoria imediata),
+ *   sem poder usar Elytra, Foguetes, Ender Pearl, Chorus Fruit, Bifrost, Portais, Wind Charge, Riptide ou montarias.
+ * - Se o time defensor matar o portador e levar a bandeira de volta ao pedestal original, ela retorna e a defesa continua.
+ * - Duracao padrao: 1 hora (3600 segundos). Se a defesa segurar ate o fim, ganha +200 pontos.
  */
 public class CtfManager {
 
@@ -66,6 +68,8 @@ public class CtfManager {
     public static final int POINTS_DEFEND_FLAG = 200;
     public static final int DEFAULT_DURATION_SECONDS = 3600; // 1 hora
     public static final int DROPPED_FLAG_RETURN_SECONDS = 60;
+    public static final double CAPTURE_ESCAPE_DISTANCE = 200.0;
+    public static final double RETURN_TO_PEDESTAL_RADIUS = 4.5;
 
     public enum FlagStatus {
         AT_BASE,
@@ -179,6 +183,7 @@ public class CtfManager {
     private final Map<NamedTextColor, Particle.DustOptions> baseDustCache = new HashMap<>();
     private final Map<NamedTextColor, Particle.DustOptions> carrierDustCache = new HashMap<>();
     private final Map<NamedTextColor, Particle.DustOptions> droppedDustCache = new HashMap<>();
+    private String defendingTeamKey = null;
     private boolean active = false;
     private int totalDurationSeconds = DEFAULT_DURATION_SECONDS;
     private int remainingSeconds = 0;
@@ -220,10 +225,78 @@ public class CtfManager {
         return flagsByTeamKey.get(teamName.toLowerCase(Locale.ROOT));
     }
 
+    public TeamFlag getPrimaryFlag() {
+        if (defendingTeamKey != null && flagsByTeamKey.containsKey(defendingTeamKey)) {
+            return flagsByTeamKey.get(defendingTeamKey);
+        }
+        for (TeamFlag flag : flagsByTeamKey.values()) {
+            return flag;
+        }
+        return null;
+    }
+
+    public List<String> getTeamsWithBases() {
+        List<String> names = new ArrayList<>();
+        for (TeamBase base : baseManager.getAllBases()) {
+            Team team = teamManager.getTeamByName(base.getTeamKey());
+            if (team == null) {
+                team = teamManager.getTeamByName(base.getTeamDisplayName());
+            }
+            if (team != null && Bukkit.getWorld(base.getWorldName()) != null) {
+                names.add(team.getName());
+            }
+        }
+        names.sort(String.CASE_INSENSITIVE_ORDER);
+        return names;
+    }
+
+    public double getHorizontalDistanceFromOrigin(Location origin, Location target) {
+        if (origin == null || target == null || origin.getWorld() == null || target.getWorld() == null) {
+            return 0.0;
+        }
+        if (!origin.getWorld().equals(target.getWorld())) {
+            return 0.0;
+        }
+        double dx = target.getX() - (origin.getBlockX() + 0.5);
+        double dz = target.getZ() - (origin.getBlockZ() + 0.5);
+        return Math.hypot(dx, dz);
+    }
+
+    public double getFlagDistanceFromOrigin(TeamFlag flag) {
+        if (flag == null) {
+            return 0.0;
+        }
+        return switch (flag.getStatus()) {
+            case AT_BASE -> 0.0;
+            case CAPTURED -> CAPTURE_ESCAPE_DISTANCE;
+            case CARRIED -> {
+                Player carrier = flag.getCarrierId() != null ? Bukkit.getPlayer(flag.getCarrierId()) : null;
+                if (carrier == null || !carrier.isOnline()) {
+                    yield 0.0;
+                }
+                yield getHorizontalDistanceFromOrigin(flag.getFlagBlockLocation(), carrier.getLocation());
+            }
+            case DROPPED -> {
+                Location dLoc = flag.getDroppedLocation();
+                if (flag.getDroppedItemEntityId() != null) {
+                    Entity ent = Bukkit.getEntity(flag.getDroppedItemEntityId());
+                    if (ent != null && ent.isValid()) {
+                        dLoc = ent.getLocation();
+                    }
+                }
+                yield getHorizontalDistanceFromOrigin(flag.getFlagBlockLocation(), dLoc);
+            }
+        };
+    }
+
+    public int getFlagDistanceBlocks(TeamFlag flag) {
+        return Math.max(0, (int) Math.floor(getFlagDistanceFromOrigin(flag)));
+    }
+
     /**
-     * Inicia o evento Capture The Flag gerando a bandeira da cor de cada time dentro de sua base.
+     * Inicia o evento Capture The Flag posicionando a bandeira na base do time defensor escolhido.
      */
-    public boolean startEvent(int durationSeconds, org.bukkit.command.CommandSender initiator) {
+    public boolean startEvent(String targetTeamName, int durationSeconds, org.bukkit.command.CommandSender initiator) {
         if (active) {
             if (initiator != null) {
                 initiator.sendMessage(Component.text("🚩 O evento Capture The Flag já está em andamento! Use /capturetheflag parar ou /capturetheflag status.", NamedTextColor.RED));
@@ -231,63 +304,79 @@ public class CtfManager {
             return false;
         }
 
-        Collection<TeamBase> allBases = baseManager.getAllBases();
-        if (allBases.isEmpty()) {
+        if (targetTeamName == null || targetTeamName.isBlank()) {
             if (initiator != null) {
-                initiator.sendMessage(Component.text("🚩 Nenhum time possui base criada (/base criar)! Crie as bases dos times antes de iniciar o /capturetheflag.", NamedTextColor.RED));
+                List<String> validTeams = getTeamsWithBases();
+                String available = validTeams.isEmpty() ? "(nenhum time tem base criada)" : String.join(", ", validTeams);
+                initiator.sendMessage(Component.text("🚩 Informe o nome do time defensor! Uso: /capturetheflag <nomedotime>", NamedTextColor.RED));
+                initiator.sendMessage(Component.text(" • Times com base criada: ", NamedTextColor.GRAY)
+                        .append(Component.text(available, NamedTextColor.YELLOW)));
+            }
+            return false;
+        }
+
+        Team targetTeam = teamManager.getTeamByName(targetTeamName.trim());
+        if (targetTeam == null) {
+            if (initiator != null) {
+                List<String> validTeams = getTeamsWithBases();
+                String available = validTeams.isEmpty() ? "(nenhum)" : String.join(", ", validTeams);
+                initiator.sendMessage(Component.text("🚩 Time \"" + targetTeamName + "\" não encontrado! Times com base criada: " + available, NamedTextColor.RED));
+            }
+            return false;
+        }
+
+        TeamBase base = baseManager.getBaseByTeam(targetTeam.getName());
+        if (base == null) {
+            if (initiator != null) {
+                List<String> validTeams = getTeamsWithBases();
+                String available = validTeams.isEmpty() ? "(nenhum)" : String.join(", ", validTeams);
+                initiator.sendMessage(Component.text("🚩 O time " + targetTeam.getName() + " ainda não possui base criada (/base criar)!", NamedTextColor.RED));
+                initiator.sendMessage(Component.text(" • Times com base criada: ", NamedTextColor.GRAY)
+                        .append(Component.text(available, NamedTextColor.YELLOW)));
+            }
+            return false;
+        }
+
+        World world = Bukkit.getWorld(base.getWorldName());
+        if (world == null) {
+            if (initiator != null) {
+                initiator.sendMessage(Component.text("🚩 O mundo da base do time " + targetTeam.getName() + " (" + base.getWorldName() + ") não está carregado!", NamedTextColor.RED));
             }
             return false;
         }
 
         flagsByTeamKey.clear();
+        defendingTeamKey = null;
         playerCompassTargetIndex.clear();
         compassActionBarUntil.clear();
 
-        for (TeamBase base : allBases) {
-            Team team = teamManager.getTeamByName(base.getTeamKey());
-            if (team == null) {
-                team = teamManager.getTeamByName(base.getTeamDisplayName());
-            }
-            if (team == null) {
-                continue;
-            }
+        Location flagLoc = findSafeFlagLocation(world, base.getCenterX(), base.getCenterY(), base.getCenterZ());
+        Location supportLoc = flagLoc.clone().subtract(0, 1, 0);
+        Material bannerMat = mapColorToBanner(targetTeam.getColor());
 
-            World world = Bukkit.getWorld(base.getWorldName());
-            if (world == null) {
-                continue;
-            }
-
-            Location flagLoc = findSafeFlagLocation(world, base.getCenterX(), base.getCenterY(), base.getCenterZ());
-            Location supportLoc = flagLoc.clone().subtract(0, 1, 0);
-            Material bannerMat = mapColorToBanner(team.getColor());
-
-            TeamFlag teamFlag = new TeamFlag(team.getName(), team.getName(), bannerMat, flagLoc, supportLoc);
-            placeFlagAtBase(teamFlag, team, true);
-            flagsByTeamKey.put(teamFlag.getTeamKey(), teamFlag);
-        }
-
-        if (flagsByTeamKey.isEmpty()) {
-            if (initiator != null) {
-                initiator.sendMessage(Component.text("🚩 Não foi possível encontrar times válidos com bases criadas (/base criar)!", NamedTextColor.RED));
-            }
-            return false;
-        }
+        TeamFlag teamFlag = new TeamFlag(targetTeam.getName(), targetTeam.getName(), bannerMat, flagLoc, supportLoc);
+        placeFlagAtBase(teamFlag, targetTeam, true);
+        flagsByTeamKey.put(teamFlag.getTeamKey(), teamFlag);
+        this.defendingTeamKey = teamFlag.getTeamKey();
 
         this.active = true;
         this.totalDurationSeconds = Math.max(60, durationSeconds);
         this.remainingSeconds = this.totalDurationSeconds;
+        this.compassSyncTick = 0;
 
         this.bossBar = BossBar.bossBar(
                 buildBossBarTitle(),
                 1.0f,
-                BossBar.Color.RED,
+                BossBar.Color.GREEN,
                 BossBar.Overlay.NOTCHED_10
         );
         for (Player online : Bukkit.getOnlinePlayers()) {
             online.showBossBar(this.bossBar);
         }
 
+        updateBossBar();
         updateAllPlayerCompasses();
+        evictPlayersFromNether();
         broadcastEventStart();
 
         this.tickTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tick, 20L, 20L);
@@ -425,15 +514,15 @@ public class CtfManager {
                     .append(tagComp)
                     .append(Component.text(" " + flag.getTeamName(), color, TextDecoration.BOLD))
                     .append(Component.newline())
-                    .append(Component.text("Inimigos: Clique ou quebre para roubar! (+100 pts)", NamedTextColor.YELLOW));
+                    .append(Component.text("Atacantes: Roube e leve 200 blocos para longe! (+100 pts)", NamedTextColor.YELLOW));
         } else if (flag.getStatus() == FlagStatus.CARRIED) {
             boolean ownTeamCarrying = flag.getTeamName().equalsIgnoreCase(flag.getCarrierTeamName());
             if (ownTeamCarrying) {
                 text = Component.text("🛡 BANDEIRA DE ", NamedTextColor.GREEN, TextDecoration.BOLD)
                         .append(tagComp)
-                        .append(Component.text(" SENDO RECUPERADA!", NamedTextColor.GREEN, TextDecoration.BOLD))
+                        .append(Component.text(" SENDO DEVOLVIDA!", NamedTextColor.GREEN, TextDecoration.BOLD))
                         .append(Component.newline())
-                        .append(Component.text("Aliado trazendo de volta: " + flag.getCarrierName(), NamedTextColor.YELLOW));
+                        .append(Component.text("Defensor trazendo de volta: " + flag.getCarrierName(), NamedTextColor.YELLOW));
             } else {
                 text = Component.text("⚠ BANDEIRA DE ", NamedTextColor.RED, TextDecoration.BOLD)
                         .append(tagComp)
@@ -446,7 +535,7 @@ public class CtfManager {
                     .append(tagComp)
                     .append(Component.text(" CAÍDA NO CHÃO!", NamedTextColor.YELLOW, TextDecoration.BOLD))
                     .append(Component.newline())
-                    .append(Component.text("Pegue-a e traga de volta para a base!", NamedTextColor.WHITE));
+                    .append(Component.text("Defensores: tragam de volta para este pedestal!", NamedTextColor.WHITE));
         } else {
             return;
         }
@@ -571,41 +660,60 @@ public class CtfManager {
                 }
 
                 Location cLoc = carrier.getLocation();
-                // Se por algum motivo já está no raio da base do time dele, captura imediatamente
+                // Garante que o portador nao consiga voar de Elytra nem montar em veiculos/montarias
+                if (carrier.isGliding()) {
+                    carrier.setGliding(false);
+                }
+                if (carrier.isInsideVehicle()) {
+                    carrier.leaveVehicle();
+                }
+
+                // Se por algum motivo o portador saiu do mundo da bandeira, devolve a bandeira ao pedestal
+                World flagWorld = flag.getFlagBlockLocation().getWorld();
+                if (flagWorld != null && !flagWorld.equals(cLoc.getWorld())) {
+                    removeFlagItemFromPlayer(carrier, flag.getTeamKey());
+                    carrier.removePotionEffect(PotionEffectType.GLOWING);
+                    returnFlagToBase(flag, carrier.getName() + " saiu da dimensão da bandeira e ela voltou ao pedestal de " + flag.getTeamName() + "!");
+                    continue;
+                }
+
+                // Verifica se o atacante atingiu 200 blocos de distancia ou se o defensor voltou ao pedestal
                 if (checkCarrierReachedBase(carrier, cLoc)) {
                     continue;
                 }
 
-                // Aplica Glowing e partículas da cor da bandeira roubada no ladrão
+                // Aplica Glowing e partículas da cor da bandeira no portador
                 carrier.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 45, 0, false, false, true));
                 Particle.DustOptions dust = getCachedDust(carrierDustCache, teamColor, 1.8f);
                 carrier.getWorld().spawnParticle(Particle.DUST, cLoc.getX(), cLoc.getY() + 2.1, cLoc.getZ(), 14, 0.3, 0.3, 0.3, 0.0, dust);
 
                 Team carrierTeam = teamManager.getPlayerTeam(carrier.getUniqueId());
-                TeamBase carrierBase = carrierTeam != null ? baseManager.getBaseByTeam(carrierTeam.getName()) : null;
-                String baseCoords = carrierBase != null
-                        ? " (X: " + carrierBase.getCenterX() + ", Z: " + carrierBase.getCenterZ() + ")"
-                        : "";
+                int distBlocks = getFlagDistanceBlocks(flag);
+                int targetBlocks = (int) CAPTURE_ESCAPE_DISTANCE;
+                int remainingToEscape = Math.max(0, targetBlocks - distBlocks);
+                Location originLoc = flag.getFlagBlockLocation();
 
                 boolean ownTeamCarrying = carrierTeam != null && carrierTeam.getName().equalsIgnoreCase(flag.getTeamName());
                 if (ownTeamCarrying) {
                     if (!isShowingCompassActionBar(carrier.getUniqueId())) {
-                        carrier.sendActionBar(Component.text("🛡 Recuperando a Bandeira de ", NamedTextColor.GREEN, TextDecoration.BOLD)
-                                .append(Component.text(flag.getTeamName(), teamColor, TextDecoration.BOLD))
-                                .append(Component.text("! Leve-a até sua Base" + baseCoords + " para devolvê-la ao pedestal!", NamedTextColor.YELLOW)));
+                        carrier.sendActionBar(Component.text("🛡 Devolvendo a Bandeira! ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                                .append(Component.text("Distância até o pedestal: " + distBlocks + "m ", NamedTextColor.YELLOW, TextDecoration.BOLD))
+                                .append(Component.text("(X: " + originLoc.getBlockX() + ", Y: " + originLoc.getBlockY() + ", Z: " + originLoc.getBlockZ() + ")", NamedTextColor.AQUA)));
                     }
                 } else {
                     if (!isShowingCompassActionBar(carrier.getUniqueId())) {
-                        carrier.sendActionBar(Component.text("🚩 Carregando Bandeira de ", NamedTextColor.GOLD, TextDecoration.BOLD)
+                        carrier.sendActionBar(Component.text("🚩 Fugindo com a Bandeira de ", NamedTextColor.GOLD, TextDecoration.BOLD)
                                 .append(Component.text(flag.getTeamName(), teamColor, TextDecoration.BOLD))
-                                .append(Component.text("! Corra para sua Base" + baseCoords + " [+" + POINTS_CAPTURE_FLAG + " pts]", NamedTextColor.YELLOW)));
+                                .append(Component.text("! 📏 " + distBlocks + "/" + targetBlocks + "m ", NamedTextColor.AQUA, TextDecoration.BOLD))
+                                .append(Component.text("(faltam " + remainingToEscape + "m) [+" + POINTS_CAPTURE_FLAG + " pts]", NamedTextColor.YELLOW)));
                     }
 
-                    // Avisa membros do time vítima com as coordenadas do ladrão
+                    // Avisa membros do time defensor com as coordenadas e distância do ladrão
                     if (flagTeam != null) {
-                        Component victimAlert = Component.text("⚠ Bandeira do seu time com ", NamedTextColor.RED, TextDecoration.BOLD)
+                        Component victimAlert = Component.text("⚠ Bandeira com ", NamedTextColor.RED, TextDecoration.BOLD)
                                 .append(Component.text(carrier.getName(), NamedTextColor.YELLOW, TextDecoration.BOLD))
-                                .append(Component.text(" em X: " + cLoc.getBlockX() + ", Y: " + cLoc.getBlockY() + ", Z: " + cLoc.getBlockZ() + "!", NamedTextColor.WHITE));
+                                .append(Component.text(" em X: " + cLoc.getBlockX() + ", Y: " + cLoc.getBlockY() + ", Z: " + cLoc.getBlockZ(), NamedTextColor.WHITE))
+                                .append(Component.text(" | 📏 " + distBlocks + "/" + targetBlocks + "m!", NamedTextColor.GOLD, TextDecoration.BOLD));
                         for (UUID memberId : flagTeam.getMembers()) {
                             Player member = Bukkit.getPlayer(memberId);
                             if (member != null && member.isOnline() && !isShowingCompassActionBar(member.getUniqueId())) {
@@ -653,14 +761,15 @@ public class CtfManager {
     }
 
     private void checkPeriodicAnnouncements() {
-        // Anuncia faltando 45m, 30m, 15m, 10m, 5m, 1m e últimos 10s
-        if (remainingSeconds == 2700 || remainingSeconds == 1800 || remainingSeconds == 900
-                || remainingSeconds == 600 || remainingSeconds == 300 || remainingSeconds == 60) {
+        // Anuncia faltando 45m, 30m, 20m, 15m, 10m, 5m, 1m e últimos 10s
+        if (remainingSeconds == 2700 || remainingSeconds == 1800 || remainingSeconds == 1200
+                || remainingSeconds == 900 || remainingSeconds == 600
+                || remainingSeconds == 300 || remainingSeconds == 60) {
             int mins = remainingSeconds / 60;
             Bukkit.broadcast(Component.empty());
             Bukkit.broadcast(Component.text("🚩 [CAPTURE THE FLAG] ", NamedTextColor.GOLD, TextDecoration.BOLD)
                     .append(Component.text("Faltam " + mins + (mins == 1 ? " minuto" : " minutos") + " para o fim do evento!", NamedTextColor.YELLOW))
-                    .append(Component.text(" (Proteger até o fim = +" + POINTS_DEFEND_FLAG + " pts | Capturar = +" + POINTS_CAPTURE_FLAG + " pts)", NamedTextColor.GRAY)));
+                    .append(Component.text(" (Defender = +" + POINTS_DEFEND_FLAG + " pts | Levar 200 blocos = +" + POINTS_CAPTURE_FLAG + " pts)", NamedTextColor.GRAY)));
             broadcastFlagsSummaryLine();
             Bukkit.broadcast(Component.empty());
         } else if (remainingSeconds <= 10 && remainingSeconds > 0) {
@@ -669,20 +778,22 @@ public class CtfManager {
     }
 
     public void broadcastFlagsSummaryLine() {
+        int targetBlocks = (int) CAPTURE_ESCAPE_DISTANCE;
         for (TeamFlag flag : flagsByTeamKey.values()) {
             Team t = teamManager.getTeamByName(flag.getTeamKey());
             NamedTextColor color = (t != null && t.getColor() != null) ? t.getColor() : NamedTextColor.WHITE;
             Location bLoc = flag.getFlagBlockLocation();
             Location dLoc = flag.getDroppedLocation();
+            int dist = getFlagDistanceBlocks(flag);
             String statusText = switch (flag.getStatus()) {
-                case AT_BASE -> "§aNa Base §7(X: " + bLoc.getBlockX() + ", Y: " + bLoc.getBlockY() + ", Z: " + bLoc.getBlockZ() + ")";
+                case AT_BASE -> "§aNa Base §7(0/" + targetBlocks + "m | X: " + bLoc.getBlockX() + ", Y: " + bLoc.getBlockY() + ", Z: " + bLoc.getBlockZ() + ")";
                 case CARRIED -> flag.getTeamName().equalsIgnoreCase(flag.getCarrierTeamName())
-                        ? "§aSENDO DEVOLVIDA por §e" + flag.getCarrierName() + " §7[" + flag.getCarrierTeamName() + "]"
-                        : "§cROUBADA por §e" + flag.getCarrierName() + " §7[" + flag.getCarrierTeamName() + "]";
+                        ? "§bSENDO DEVOLVIDA por §e" + flag.getCarrierName() + " §7[" + flag.getCarrierTeamName() + "] §8| §eDistância: " + dist + "/" + targetBlocks + "m"
+                        : "§cROUBADA por §e" + flag.getCarrierName() + " §7[" + flag.getCarrierTeamName() + "] §8| §cDistância: " + dist + "/" + targetBlocks + "m";
                 case DROPPED -> dLoc != null
-                        ? "§6CAÍDA NO CHÃO §7(X: " + dLoc.getBlockX() + ", Y: " + dLoc.getBlockY() + ", Z: " + dLoc.getBlockZ() + ")"
-                        : "§6CAÍDA NO CHÃO";
-                case CAPTURED -> "§4CAPTURADA por §e" + flag.getCapturedByTeamName() + " §7(" + flag.getCapturedByPlayerName() + ")";
+                        ? "§6CAÍDA NO CHÃO §7(" + dist + "/" + targetBlocks + "m | X: " + dLoc.getBlockX() + ", Y: " + dLoc.getBlockY() + ", Z: " + dLoc.getBlockZ() + ")"
+                        : "§6CAÍDA NO CHÃO §7(" + dist + "/" + targetBlocks + "m)";
+                case CAPTURED -> "§4CAPTURADA por §e" + flag.getCapturedByTeamName() + " §7(" + flag.getCapturedByPlayerName() + " - " + targetBlocks + "m!)";
             };
             Bukkit.broadcast(Component.text(" • Bandeira de ", NamedTextColor.GRAY)
                     .append(Component.text(flag.getTeamName(), color, TextDecoration.BOLD))
@@ -694,19 +805,61 @@ public class CtfManager {
         if (bossBar == null) {
             return;
         }
+        TeamFlag flag = getPrimaryFlag();
         bossBar.name(buildBossBarTitle());
-        float progress = Math.max(0.0f, Math.min(1.0f, (float) remainingSeconds / (float) totalDurationSeconds));
-        bossBar.progress(progress);
+
+        if (flag == null || flag.getStatus() == FlagStatus.AT_BASE) {
+            bossBar.color(BossBar.Color.GREEN);
+            float progress = Math.max(0.0f, Math.min(1.0f, (float) remainingSeconds / (float) totalDurationSeconds));
+            bossBar.progress(progress);
+        } else if (flag.getStatus() == FlagStatus.CARRIED) {
+            boolean defenderCarrying = flag.getTeamName().equalsIgnoreCase(flag.getCarrierTeamName());
+            bossBar.color(defenderCarrying ? BossBar.Color.BLUE : BossBar.Color.RED);
+            double dist = getFlagDistanceFromOrigin(flag);
+            float progress = (float) Math.max(0.0, Math.min(1.0, dist / CAPTURE_ESCAPE_DISTANCE));
+            bossBar.progress(progress);
+        } else if (flag.getStatus() == FlagStatus.DROPPED) {
+            bossBar.color(BossBar.Color.YELLOW);
+            double dist = getFlagDistanceFromOrigin(flag);
+            float progress = (float) Math.max(0.0, Math.min(1.0, dist / CAPTURE_ESCAPE_DISTANCE));
+            bossBar.progress(progress);
+        } else {
+            bossBar.color(BossBar.Color.PURPLE);
+            bossBar.progress(1.0f);
+        }
     }
 
     private Component buildBossBarTitle() {
-        long aliveCount = flagsByTeamKey.values().stream()
-                .filter(f -> f.getStatus() != FlagStatus.CAPTURED)
-                .count();
-        return Component.text("🚩 CAPTURE THE FLAG ", NamedTextColor.RED, TextDecoration.BOLD)
+        TeamFlag flag = getPrimaryFlag();
+        int targetBlocks = (int) CAPTURE_ESCAPE_DISTANCE;
+        if (flag == null) {
+            return Component.text("🚩 CAPTURE THE FLAG ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(Component.text("⏱ " + formatTime(remainingSeconds), NamedTextColor.YELLOW, TextDecoration.BOLD));
+        }
+
+        Team defTeam = teamManager.getTeamByName(flag.getTeamKey());
+        NamedTextColor defColor = (defTeam != null && defTeam.getColor() != null) ? defTeam.getColor() : NamedTextColor.GOLD;
+        int dist = getFlagDistanceBlocks(flag);
+
+        Component statusPart = switch (flag.getStatus()) {
+            case AT_BASE -> Component.text("🛡 Na Base", NamedTextColor.GREEN, TextDecoration.BOLD);
+            case CARRIED -> flag.getTeamName().equalsIgnoreCase(flag.getCarrierTeamName())
+                    ? Component.text("🛡 Devolvendo: " + flag.getCarrierName(), NamedTextColor.AQUA, TextDecoration.BOLD)
+                    : Component.text("⚠ Roubada: " + flag.getCarrierName(), NamedTextColor.RED, TextDecoration.BOLD);
+            case DROPPED -> Component.text("⚠ No Chão", NamedTextColor.GOLD, TextDecoration.BOLD);
+            case CAPTURED -> Component.text("🏆 Capturada!", NamedTextColor.LIGHT_PURPLE, TextDecoration.BOLD);
+        };
+
+        NamedTextColor distColor = dist >= 150 ? NamedTextColor.RED
+                : (dist >= 75 ? NamedTextColor.GOLD : (dist > 0 ? NamedTextColor.YELLOW : NamedTextColor.GREEN));
+
+        return Component.text("🚩 CTF ", NamedTextColor.RED, TextDecoration.BOLD)
+                .append(Component.text("[" + flag.getTeamName() + "] ", defColor, TextDecoration.BOLD))
                 .append(Component.text("⏱ " + formatTime(remainingSeconds), NamedTextColor.YELLOW, TextDecoration.BOLD))
-                .append(Component.text(" | Bandeiras vivas: ", NamedTextColor.GRAY))
-                .append(Component.text(aliveCount + "/" + flagsByTeamKey.size(), NamedTextColor.GREEN, TextDecoration.BOLD));
+                .append(Component.text(" | 📏 Distância: ", NamedTextColor.GRAY))
+                .append(Component.text(dist + "/" + targetBlocks + "m", distColor, TextDecoration.BOLD))
+                .append(Component.text(" | ", NamedTextColor.DARK_GRAY))
+                .append(statusPart);
     }
 
     private static String formatTime(int totalSec) {
@@ -716,9 +869,16 @@ public class CtfManager {
     }
 
     private void broadcastEventStart() {
+        TeamFlag flag = getPrimaryFlag();
+        Team defTeam = flag != null ? teamManager.getTeamByName(flag.getTeamKey()) : null;
+        String defName = flag != null ? flag.getTeamName() : "Defensor";
+        NamedTextColor defColor = (defTeam != null && defTeam.getColor() != null) ? defTeam.getColor() : NamedTextColor.GOLD;
+        Component defTag = defTeam != null ? defTeam.getFormattedTag() : Component.text("[" + defName + "]", defColor);
+        int targetBlocks = (int) CAPTURE_ESCAPE_DISTANCE;
+
         Title title = Title.title(
                 Component.text("🚩 CAPTURE THE FLAG", NamedTextColor.RED, TextDecoration.BOLD),
-                Component.text("Roube bandeiras (+100 pts) e proteja a sua (+200 pts)!", NamedTextColor.YELLOW),
+                Component.text("Ataque à base de " + defName + "! Leve a bandeira a " + targetBlocks + " blocos!", NamedTextColor.YELLOW),
                 Title.Times.times(Duration.ofMillis(300), Duration.ofSeconds(4), Duration.ofMillis(700))
         );
 
@@ -730,21 +890,31 @@ public class CtfManager {
         Bukkit.broadcast(Component.empty());
         Bukkit.broadcast(Component.text("================================================", NamedTextColor.DARK_RED, TextDecoration.BOLD));
         Bukkit.broadcast(Component.text("         🚩 EVENTO CAPTURE THE FLAG INICIADO! 🚩", NamedTextColor.RED, TextDecoration.BOLD));
+        Bukkit.broadcast(Component.text(" • Time Defensor: ", NamedTextColor.GRAY)
+                .append(defTag)
+                .append(Component.text(" " + defName, defColor, TextDecoration.BOLD)));
         Bukkit.broadcast(Component.text(" • Duração: ", NamedTextColor.GRAY)
                 .append(Component.text((totalDurationSeconds / 60) + " minutos", NamedTextColor.YELLOW, TextDecoration.BOLD)));
-        Bukkit.broadcast(Component.text(" • Roubar bandeira inimiga e entrar no raio da sua Base: ", NamedTextColor.GRAY)
-                .append(Component.text("+" + POINTS_CAPTURE_FLAG + " pontos", NamedTextColor.GREEN, TextDecoration.BOLD)));
-        Bukkit.broadcast(Component.text(" • Proteger a bandeira do seu time até o final: ", NamedTextColor.GRAY)
-                .append(Component.text("+" + POINTS_DEFEND_FLAG + " pontos", NamedTextColor.GOLD, TextDecoration.BOLD)));
-        Bukkit.broadcast(Component.text(" • Bandeiras geradas nas bases:", NamedTextColor.YELLOW));
+        Bukkit.broadcast(Component.text(" • Atacantes: ", NamedTextColor.RED, TextDecoration.BOLD)
+                .append(Component.text("Roubem a bandeira e levem-na a ", NamedTextColor.WHITE))
+                .append(Component.text(targetBlocks + " blocos de distância ", NamedTextColor.AQUA, TextDecoration.BOLD))
+                .append(Component.text("para vencer na hora (", NamedTextColor.WHITE))
+                .append(Component.text("+" + POINTS_CAPTURE_FLAG + " pts", NamedTextColor.GREEN, TextDecoration.BOLD))
+                .append(Component.text(")!", NamedTextColor.WHITE)));
+        Bukkit.broadcast(Component.text(" • Restrição do portador: ", NamedTextColor.GRAY)
+                .append(Component.text("SEM Elytra, Foguetes, Ender Pearl, Chorus, Bifrost, Portais, Wind Charge, Riptide ou Montarias!", NamedTextColor.RED)));
+        Bukkit.broadcast(Component.text(" • Defensores: ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                .append(Component.text("Matem o portador e levem a bandeira de volta ao pedestal! Segurar até o fim = ", NamedTextColor.WHITE))
+                .append(Component.text("+" + POINTS_DEFEND_FLAG + " pts!", NamedTextColor.GOLD, TextDecoration.BOLD)));
+        Bukkit.broadcast(Component.text(" • 🧭 Bússola CTF entregue a todos apontando para a base de " + defName + " (clique direito alterna alvo)!", NamedTextColor.AQUA));
         broadcastFlagsSummaryLine();
         Bukkit.broadcast(Component.text("================================================", NamedTextColor.DARK_RED, TextDecoration.BOLD));
         Bukkit.broadcast(Component.empty());
     }
 
     /**
-     * Finaliza o evento ao fim de 1 hora (ou quando o ADM usa /capturetheflag finalizar),
-     * premiando com +200 pontos todos os times que protegeram sua bandeira ate o final.
+     * Finaliza o evento ao fim de 1 hora (ou quando a bandeira e capturada / ADM usa /capturetheflag finalizar),
+     * premiando com +200 pontos o time defensor caso a bandeira nao tenha sido capturada.
      */
     public void finishEventWithRewards() {
         if (!active) {
@@ -755,32 +925,27 @@ public class CtfManager {
         Bukkit.broadcast(Component.text("================================================", NamedTextColor.GOLD, TextDecoration.BOLD));
         Bukkit.broadcast(Component.text("        🏆 FIM DO EVENTO CAPTURE THE FLAG! 🏆", NamedTextColor.YELLOW, TextDecoration.BOLD));
 
-        List<String> defendedTeams = new ArrayList<>();
         for (TeamFlag flag : flagsByTeamKey.values()) {
             Team team = teamManager.getTeamByName(flag.getTeamKey());
             if (flag.getStatus() != FlagStatus.CAPTURED && team != null) {
-                defendedTeams.add(team.getName());
                 teamManager.awardTeamPoints(
                         team,
                         POINTS_DEFEND_FLAG,
                         "Protegeu a bandeira do time até o final do Capture The Flag!"
                 );
-                Bukkit.broadcast(Component.text(" 🛡 ", NamedTextColor.GREEN)
+                Bukkit.broadcast(Component.text(" 🛡 VITÓRIA DA DEFESA! ", NamedTextColor.GREEN, TextDecoration.BOLD)
                         .append(team.getFormattedTag())
                         .append(Component.text(" " + team.getName(), team.getColor(), TextDecoration.BOLD))
                         .append(Component.text(" protegeu sua bandeira até o final e ganhou ", NamedTextColor.WHITE))
                         .append(Component.text("+" + POINTS_DEFEND_FLAG + " pontos!", NamedTextColor.GOLD, TextDecoration.BOLD)));
             } else if (flag.getStatus() == FlagStatus.CAPTURED) {
                 NamedTextColor c = (team != null && team.getColor() != null) ? team.getColor() : NamedTextColor.RED;
-                Bukkit.broadcast(Component.text(" ❌ Bandeira de ", NamedTextColor.RED)
+                Bukkit.broadcast(Component.text(" 🏆 VITÓRIA DOS ATACANTES! ", NamedTextColor.GOLD, TextDecoration.BOLD)
+                        .append(Component.text("A bandeira de ", NamedTextColor.WHITE))
                         .append(Component.text(flag.getTeamName(), c, TextDecoration.BOLD))
-                        .append(Component.text(" foi capturada por ", NamedTextColor.GRAY))
-                        .append(Component.text(flag.getCapturedByTeamName() + " (" + flag.getCapturedByPlayerName() + ")", NamedTextColor.YELLOW)));
+                        .append(Component.text(" foi levada a " + (int) CAPTURE_ESCAPE_DISTANCE + " blocos por ", NamedTextColor.WHITE))
+                        .append(Component.text(flag.getCapturedByTeamName() + " (" + flag.getCapturedByPlayerName() + ")!", NamedTextColor.YELLOW, TextDecoration.BOLD)));
             }
-        }
-
-        if (defendedTeams.isEmpty()) {
-            Bukkit.broadcast(Component.text(" • Nenhuma bandeira sobreviveu até o final!", NamedTextColor.RED));
         }
 
         Bukkit.broadcast(Component.text("================================================", NamedTextColor.GOLD, TextDecoration.BOLD));
@@ -828,6 +993,7 @@ public class CtfManager {
             restoreOriginalBaseBlocks(flag);
         }
         flagsByTeamKey.clear();
+        defendingTeamKey = null;
         playerCompassTargetIndex.clear();
         compassActionBarUntil.clear();
 
@@ -846,6 +1012,33 @@ public class CtfManager {
         if (active && bossBar != null) {
             player.showBossBar(bossBar);
             updateSinglePlayerCompass(player, buildCompassTargets());
+            evictSinglePlayerFromNether(player);
+        }
+    }
+
+    private void evictPlayersFromNether() {
+        for (Player online : Bukkit.getOnlinePlayers()) {
+            evictSinglePlayerFromNether(online);
+        }
+    }
+
+    private void evictSinglePlayerFromNether(Player player) {
+        if (player == null || !player.isOnline()) {
+            return;
+        }
+        if (player.getWorld().getEnvironment() != World.Environment.NETHER) {
+            return;
+        }
+        World overworld = null;
+        for (World w : Bukkit.getWorlds()) {
+            if (w.getEnvironment() == World.Environment.NORMAL) {
+                overworld = w;
+                break;
+            }
+        }
+        if (overworld != null) {
+            player.teleport(overworld.getSpawnLocation());
+            player.sendMessage(Component.text("🚩 [Capture The Flag] O Nether está bloqueado durante o evento! Você foi enviado ao spawn do Overworld.", NamedTextColor.RED, TextDecoration.BOLD));
         }
     }
 
@@ -1124,9 +1317,9 @@ public class CtfManager {
             meta.lore(List.of(
                     Component.text("Bandeira oficial do time " + flag.getTeamName(), NamedTextColor.GRAY)
                             .decoration(TextDecoration.ITALIC, false),
-                    Component.text("Corra até o raio da base do seu time", NamedTextColor.YELLOW)
+                    Component.text("Atacantes: leve a " + (int) CAPTURE_ESCAPE_DISTANCE + " blocos de distância (+" + POINTS_CAPTURE_FLAG + " pts)", NamedTextColor.YELLOW)
                             .decoration(TextDecoration.ITALIC, false),
-                    Component.text("para capturar e ganhar +" + POINTS_CAPTURE_FLAG + " pontos!", NamedTextColor.GREEN, TextDecoration.BOLD)
+                    Component.text("Defensores: leve de volta ao pedestal da base!", NamedTextColor.GREEN, TextDecoration.BOLD)
                             .decoration(TextDecoration.ITALIC, false)
             ));
             meta.addEnchant(Enchantment.UNBREAKING, 1, true);
@@ -1159,14 +1352,8 @@ public class CtfManager {
             return;
         }
 
-        TeamBase ownBase = baseManager.getBaseByTeam(playerTeam.getName());
-        if (ownBase == null) {
-            player.sendMessage(Component.text("🚩 Seu time precisa ter uma base criada (/base criar) para roubar e capturar bandeiras!", NamedTextColor.RED));
-            return;
-        }
-
         if (isCarryingFlag(player.getUniqueId())) {
-            player.sendMessage(Component.text("🚩 Você já está carregando uma bandeira inimiga! Leve-a até a sua base primeiro!", NamedTextColor.RED));
+            player.sendMessage(Component.text("🚩 Você já está carregando a bandeira! Leve-a a " + (int) CAPTURE_ESCAPE_DISTANCE + " blocos de distância!", NamedTextColor.RED));
             return;
         }
 
@@ -1186,6 +1373,9 @@ public class CtfManager {
         if (player.isGliding()) {
             player.setGliding(false);
         }
+        if (player.isInsideVehicle()) {
+            player.leaveVehicle();
+        }
         player.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 60, 0, false, false, true));
 
         Team victimTeam = teamManager.getTeamByName(flag.getTeamKey());
@@ -1196,12 +1386,11 @@ public class CtfManager {
         Bukkit.broadcast(Component.text("🚩 BANDEIRA ROUBADA! ", NamedTextColor.RED, TextDecoration.BOLD)
                 .append(playerTeam.getFormattedTag())
                 .append(Component.text(" " + player.getName(), NamedTextColor.YELLOW, TextDecoration.BOLD))
-                .append(Component.text(" roubou a bandeira do time ", NamedTextColor.WHITE))
+                .append(Component.text(" roubou a bandeira de ", NamedTextColor.WHITE))
                 .append(victimTag)
                 .append(Component.text(" " + flag.getTeamName(), victimColor, TextDecoration.BOLD))
-                .append(Component.text(" e está correndo para a base de ", NamedTextColor.WHITE))
-                .append(Component.text(playerTeam.getName(), playerTeam.getColor(), TextDecoration.BOLD))
-                .append(Component.text("!", NamedTextColor.WHITE)));
+                .append(Component.text(" e precisa levá-la a ", NamedTextColor.WHITE))
+                .append(Component.text((int) CAPTURE_ESCAPE_DISTANCE + " blocos de distância!", NamedTextColor.AQUA, TextDecoration.BOLD)));
         Bukkit.broadcast(Component.empty());
 
         for (Player online : Bukkit.getOnlinePlayers()) {
@@ -1211,7 +1400,7 @@ public class CtfManager {
         if (victimTeam != null) {
             Title alertTitle = Title.title(
                     Component.text("⚠ BANDEIRA ROUBADA!", NamedTextColor.DARK_RED, TextDecoration.BOLD),
-                    Component.text(player.getName() + " [" + playerTeam.getName() + "] roubou sua bandeira!", NamedTextColor.YELLOW),
+                    Component.text(player.getName() + " [" + playerTeam.getName() + "] está fugindo com sua bandeira!", NamedTextColor.YELLOW),
                     Title.Times.times(Duration.ofMillis(200), Duration.ofSeconds(3), Duration.ofMillis(500))
             );
             for (UUID memberId : victimTeam.getMembers()) {
@@ -1223,14 +1412,15 @@ public class CtfManager {
             }
         }
 
+        updateBossBar();
+        updateAllPlayerCompasses();
         checkCarrierReachedBase(player, player.getLocation());
     }
 
     /**
-     * Verifica se o jogador que esta carregando uma bandeira entrou no raio (30 blocos)
-     * da base do seu proprio time:
-     * - Se for a bandeira do PROPRIO time (recuperada do chao): ela some do inventario e volta para o pedestal da base!
-     * - Se for uma bandeira INIMIGA: ela some do inventario e os +100 pontos somam na hora!
+     * Verifica progresso do portador da bandeira:
+     * - Se for do time DEFENSOR: ao chegar no local onde a bandeira foi colocada (<= 4.5 blocos), devolve a bandeira ao pedestal!
+     * - Se for de um time ATACANTE: ao atingir 200 blocos horizontais de distancia do local onde ela foi colocada, captura (+100 pts) e vence!
      */
     public boolean checkCarrierReachedBase(Player player, Location location) {
         if (!active || player == null || location == null) {
@@ -1246,35 +1436,37 @@ public class CtfManager {
             return false;
         }
 
-        TeamBase ownBase = baseManager.getBaseByTeam(carrierTeam.getName());
-        if (ownBase == null || !ownBase.contains(location)) {
+        Location originLoc = flag.getFlagBlockLocation();
+        if (originLoc == null || originLoc.getWorld() == null || !originLoc.getWorld().equals(location.getWorld())) {
             return false;
         }
 
-        // Caso 1: O jogador é dono da bandeira e está trazendo a própria bandeira de volta para a base!
+        // Caso 1: O jogador é do time defensor e está trazendo a própria bandeira de volta para onde ela estava!
         if (carrierTeam.getName().equalsIgnoreCase(flag.getTeamName())) {
-            // Se ele pegou a bandeira já dentro do raio da própria base, precisa chegar perto do centro/pedestal (<= 4 blocos)
-            if (flag.pickedUpInsideOwnBase) {
-                Location pedLoc = flag.getFlagBlockLocation();
-                if (pedLoc.getWorld() != null && pedLoc.getWorld().equals(location.getWorld())) {
-                    double dx = location.getX() - (pedLoc.getBlockX() + 0.5);
-                    double dz = location.getZ() - (pedLoc.getBlockZ() + 0.5);
-                    if ((dx * dx + dz * dz) > 16.0) {
-                        return false;
-                    }
-                }
+            Location pedCenter = originLoc.clone().add(0.5, 0.5, 0.5);
+            double dist3D = location.distance(pedCenter);
+            if (dist3D > RETURN_TO_PEDESTAL_RADIUS) {
+                updateBossBar();
+                return false;
             }
 
             removeFlagItemFromPlayer(player, flag.getTeamKey());
             player.removePotionEffect(PotionEffectType.GLOWING);
             flag.pickedUpInsideOwnBase = false;
 
-            returnFlagToBase(flag, player.getName() + " trouxe a bandeira de " + flag.getTeamName() + " de volta para a base!");
+            returnFlagToBase(flag, player.getName() + " levou a bandeira de " + flag.getTeamName() + " de volta ao pedestal da base!");
             player.playSound(player.getLocation(), Sound.BLOCK_BEACON_ACTIVATE, 1.0f, 1.3f);
+            updateBossBar();
             return true;
         }
 
-        // Caso 2: Bandeira inimiga trazida para o raio da base do time ladrão! A bandeira some e soma +100 pontos!
+        // Caso 2: Jogador atacante levando a bandeira para longe (>= 200 blocos horizontais do pedestal)!
+        double horizontalDist = getHorizontalDistanceFromOrigin(originLoc, location);
+        if (horizontalDist < CAPTURE_ESCAPE_DISTANCE) {
+            updateBossBar();
+            return false;
+        }
+
         removeFlagItemFromPlayer(player, flag.getTeamKey());
         player.removePotionEffect(PotionEffectType.GLOWING);
 
@@ -1289,7 +1481,7 @@ public class CtfManager {
         teamManager.awardTeamPoints(
                 carrierTeam,
                 POINTS_CAPTURE_FLAG,
-                "Capturou a bandeira do time " + flag.getTeamName() + " por " + player.getName() + "!"
+                "Levou a bandeira do time " + flag.getTeamName() + " a " + (int) CAPTURE_ESCAPE_DISTANCE + " blocos de distância por " + player.getName() + "!"
         );
 
         Team victimTeam = teamManager.getTeamByName(flag.getTeamKey());
@@ -1300,12 +1492,10 @@ public class CtfManager {
         Bukkit.broadcast(Component.text("🏆 BANDEIRA CAPTURADA! ", NamedTextColor.GOLD, TextDecoration.BOLD)
                 .append(carrierTeam.getFormattedTag())
                 .append(Component.text(" " + player.getName(), NamedTextColor.YELLOW, TextDecoration.BOLD))
-                .append(Component.text(" chegou na base de ", NamedTextColor.WHITE))
-                .append(Component.text(carrierTeam.getName(), carrierTeam.getColor(), TextDecoration.BOLD))
-                .append(Component.text(" com a bandeira de ", NamedTextColor.WHITE))
+                .append(Component.text(" levou a bandeira de ", NamedTextColor.WHITE))
                 .append(victimTag)
                 .append(Component.text(" " + flag.getTeamName(), victimColor, TextDecoration.BOLD))
-                .append(Component.text(" e garantiu ", NamedTextColor.WHITE))
+                .append(Component.text(" a " + (int) CAPTURE_ESCAPE_DISTANCE + " blocos de distância e garantiu ", NamedTextColor.WHITE))
                 .append(Component.text("+" + POINTS_CAPTURE_FLAG + " PONTOS!", NamedTextColor.GREEN, TextDecoration.BOLD)));
         Bukkit.broadcast(Component.empty());
 
@@ -1323,8 +1513,8 @@ public class CtfManager {
     }
 
     /**
-     * Chamado quando o portador da bandeira morre ou desconecta antes de chegar na base.
-     * A bandeira fica dropada no chao ate que alguem (o time dono ou um time inimigo) pegue e leve para a base.
+     * Chamado quando o portador da bandeira morre ou desconecta.
+     * A bandeira fica dropada no chao ate que alguem (defensor ou atacante) a pegue.
      */
     public void handleCarrierLostFlag(Player carrier, Location dropLoc) {
         if (!active || carrier == null) {
@@ -1357,13 +1547,16 @@ public class CtfManager {
         flag.droppedRemainingSeconds = 0;
 
         spawnOrUpdateBaseHologram(flag, victimTeam);
+        int dist = getFlagDistanceBlocks(flag);
 
         Bukkit.broadcast(Component.text("🚩 BANDEIRA NO CHÃO! ", NamedTextColor.GOLD, TextDecoration.BOLD)
                 .append(Component.text(carrier.getName(), NamedTextColor.YELLOW, TextDecoration.BOLD))
-                .append(Component.text(" morreu e derrubou a bandeira de ", NamedTextColor.WHITE))
+                .append(Component.text(" perdeu a bandeira de ", NamedTextColor.WHITE))
                 .append(Component.text(flag.getTeamName(), victimColor, TextDecoration.BOLD))
-                .append(Component.text(" em (X: " + dropLoc.getBlockX() + ", Y: " + dropLoc.getBlockY() + ", Z: " + dropLoc.getBlockZ() + ")! ", NamedTextColor.GRAY))
-                .append(Component.text("(Pegue-a no chão e leve até a sua base!)", NamedTextColor.YELLOW)));
+                .append(Component.text(" a " + dist + "/" + (int) CAPTURE_ESCAPE_DISTANCE + "m (X: " + dropLoc.getBlockX() + ", Y: " + dropLoc.getBlockY() + ", Z: " + dropLoc.getBlockZ() + ")! ", NamedTextColor.GRAY))
+                .append(Component.text("(Atacantes: levem a 200m | Defensores: devolvam ao pedestal!)", NamedTextColor.YELLOW)));
+        updateBossBar();
+        updateAllPlayerCompasses();
     }
 
     private void spawnDroppedFlagEntity(TeamFlag flag, Location dropLoc, NamedTextColor victimColor) {
@@ -1382,7 +1575,7 @@ public class CtfManager {
         dropped.setUnlimitedLifetime(true);
         dropped.setPersistent(false);
         dropped.setPickupDelay(15);
-        dropped.customName(Component.text("🚩 Bandeira de " + flag.getTeamName() + " (Pegue e leve p/ Base!)", victimColor, TextDecoration.BOLD));
+        dropped.customName(Component.text("🚩 Bandeira de " + flag.getTeamName() + " (Pegue!)", victimColor, TextDecoration.BOLD));
         dropped.setCustomNameVisible(true);
 
         flag.droppedItemEntityId = dropped.getUniqueId();
@@ -1391,7 +1584,8 @@ public class CtfManager {
 
     /**
      * Chamado quando um jogador passa por cima de uma bandeira caida no chao.
-     * Tanto o time dono quanto um time inimigo pegam a bandeira no inventario e precisam leva-la ate a base!
+     * - Time defensor: pega e precisa levar de volta ao pedestal original da base.
+     * - Time atacante: pega e precisa levar a 200 blocos de distancia do pedestal original.
      */
     public void handlePickupDroppedFlag(Player player, Item itemEntity, String flagTeamKey) {
         if (!active || player == null || itemEntity == null || flagTeamKey == null) {
@@ -1409,16 +1603,12 @@ public class CtfManager {
 
         Team playerTeam = teamManager.getPlayerTeam(player.getUniqueId());
         if (playerTeam == null) {
+            player.sendActionBar(Component.text("🚩 Você precisa estar em um time (/team) para pegar a bandeira!", NamedTextColor.RED));
             return;
         }
 
-        TeamBase ownBase = baseManager.getBaseByTeam(playerTeam.getName());
-        if (ownBase == null) {
-            player.sendActionBar(Component.text("🚩 Seu time precisa ter uma base criada (/base criar) para pegar a bandeira!", NamedTextColor.RED));
-            return;
-        }
         if (isCarryingFlag(player.getUniqueId())) {
-            player.sendActionBar(Component.text("🚩 Você já está carregando outra bandeira!", NamedTextColor.RED));
+            player.sendActionBar(Component.text("🚩 Você já está carregando a bandeira!", NamedTextColor.RED));
             return;
         }
         if (player.getInventory().firstEmpty() == -1) {
@@ -1436,34 +1626,40 @@ public class CtfManager {
         flag.carrierId = player.getUniqueId();
         flag.carrierName = player.getName();
         flag.carrierTeamName = playerTeam.getName();
-        flag.pickedUpInsideOwnBase = isOwnerTeam && ownBase.contains(player.getLocation());
+        flag.pickedUpInsideOwnBase = false;
 
         player.getInventory().addItem(createFlagItem(flag));
         if (player.isGliding()) {
             player.setGliding(false);
+        }
+        if (player.isInsideVehicle()) {
+            player.leaveVehicle();
         }
         player.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 60, 0, false, false, true));
 
         Team victimTeam = teamManager.getTeamByName(flag.getTeamKey());
         spawnOrUpdateBaseHologram(flag, victimTeam);
         NamedTextColor victimColor = (victimTeam != null && victimTeam.getColor() != null) ? victimTeam.getColor() : NamedTextColor.RED;
+        int dist = getFlagDistanceBlocks(flag);
 
         if (isOwnerTeam) {
-            Bukkit.broadcast(Component.text("🛡 RECUPERANDO BANDEIRA! ", NamedTextColor.GREEN, TextDecoration.BOLD)
+            Bukkit.broadcast(Component.text("🛡 DEVOLVENDO BANDEIRA! ", NamedTextColor.GREEN, TextDecoration.BOLD)
                     .append(playerTeam.getFormattedTag())
                     .append(Component.text(" " + player.getName(), NamedTextColor.YELLOW, TextDecoration.BOLD))
-                    .append(Component.text(" pegou a bandeira caída do próprio time (", NamedTextColor.WHITE))
+                    .append(Component.text(" pegou a bandeira caída de ", NamedTextColor.WHITE))
                     .append(Component.text(flag.getTeamName(), victimColor, TextDecoration.BOLD))
-                    .append(Component.text(") e está levando de volta para a base!", NamedTextColor.WHITE)));
+                    .append(Component.text(" (" + dist + "m da base) e está levando de volta ao pedestal!", NamedTextColor.WHITE)));
         } else {
             Bukkit.broadcast(Component.text("🚩 BANDEIRA PEGA! ", NamedTextColor.RED, TextDecoration.BOLD)
                     .append(playerTeam.getFormattedTag())
                     .append(Component.text(" " + player.getName(), NamedTextColor.YELLOW, TextDecoration.BOLD))
                     .append(Component.text(" pegou a bandeira caída de ", NamedTextColor.WHITE))
                     .append(Component.text(flag.getTeamName(), victimColor, TextDecoration.BOLD))
-                    .append(Component.text(" e está correndo para a base de " + playerTeam.getName() + "!", NamedTextColor.WHITE)));
+                    .append(Component.text(" (" + dist + "/" + (int) CAPTURE_ESCAPE_DISTANCE + "m) e está fugindo!", NamedTextColor.WHITE)));
         }
 
+        updateBossBar();
+        updateAllPlayerCompasses();
         checkCarrierReachedBase(player, player.getLocation());
     }
 
@@ -1478,6 +1674,7 @@ public class CtfManager {
         NamedTextColor color = (team != null && team.getColor() != null) ? team.getColor() : NamedTextColor.GREEN;
         Bukkit.broadcast(Component.text("🛡 BANDEIRA RECUPERADA! ", NamedTextColor.GREEN, TextDecoration.BOLD)
                 .append(Component.text(reasonMessage, color)));
+        updateBossBar();
         updateAllPlayerCompasses();
         if (shouldAutoFinishEvent()) {
             finishEventWithRewards();

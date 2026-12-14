@@ -185,6 +185,24 @@ public class BifrostManager {
         if (player == null || !isBifrost(item) || loc == null || loc.getWorld() == null) {
             return;
         }
+
+        com.eduardo.teams.base.BaseManager baseManager = plugin.getBaseManager();
+        if (baseManager != null) {
+            com.eduardo.teams.base.BaseManager.TeamBase base = baseManager.getBaseAt(loc);
+            if (base != null) {
+                com.eduardo.teams.model.Team playerTeam = teamManager.getPlayerTeam(player.getUniqueId());
+                boolean isEnemyBase = (playerTeam == null || !base.getTeamKey().equalsIgnoreCase(playerTeam.getName()));
+                if (isEnemyBase) {
+                    player.sendMessage(Component.text("⚡ [Bifrost] ", NamedTextColor.RED, TextDecoration.BOLD)
+                            .append(Component.text("Você não pode salvar um ponto de teleporte dentro da base inimiga de ", NamedTextColor.RED).decoration(TextDecoration.BOLD, false))
+                            .append(Component.text(base.getTeamDisplayName(), NamedTextColor.GOLD, TextDecoration.BOLD))
+                            .append(Component.text("!", NamedTextColor.RED).decoration(TextDecoration.BOLD, false)));
+                    player.playSound(loc, Sound.BLOCK_NOTE_BLOCK_BASS, SoundCategory.PLAYERS, 0.9f, 0.7f);
+                    return;
+                }
+            }
+        }
+
         ItemMeta meta = item.getItemMeta();
         if (meta == null) {
             return;
@@ -267,6 +285,9 @@ public class BifrostManager {
 
         // Bloqueia se estiver carregando itens objetivos de eventos competitivos
         CtfManager ctf = plugin.getCtfManager();
+        if (ctf != null && ctf.isActive() && destination.getWorld().getEnvironment() == World.Environment.NETHER) {
+            return "O Nether está bloqueado durante o evento Capture The Flag!";
+        }
         if (ctf != null && ctf.isCarryingFlag(player.getUniqueId())) {
             return "Você não pode usar a Bifrost enquanto carrega uma Bandeira do Capture The Flag!";
         }

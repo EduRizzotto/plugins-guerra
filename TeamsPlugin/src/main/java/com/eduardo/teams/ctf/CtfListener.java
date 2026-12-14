@@ -8,6 +8,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
+import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -23,6 +24,7 @@ import org.bukkit.event.block.BlockPistonExtendEvent;
 import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
+import org.bukkit.event.entity.EntityMountEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.EntityToggleGlideEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
@@ -40,8 +42,10 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerPortalEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerRiptideEvent;
 import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.event.vehicle.VehicleEnterEvent;
 import org.bukkit.event.world.EntitiesLoadEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.Inventory;
@@ -101,12 +105,18 @@ public class CtfListener implements Listener {
             return;
         }
 
-        // Bloqueia Ender Pearl, Chorus Fruit e Foguetes de Elytra para quem esta carregando bandeira
+        // Bloqueia itens de mobilidade/teleporte para quem esta carregando a bandeira
         if (handItem != null && ctfManager.isCarryingFlag(player.getUniqueId())) {
             Material mat = handItem.getType();
-            if (mat == Material.ENDER_PEARL || mat == Material.CHORUS_FRUIT || mat == Material.FIREWORK_ROCKET) {
+            boolean isRiptideTrident = mat == Material.TRIDENT
+                    && handItem.getEnchantmentLevel(Enchantment.RIPTIDE) > 0;
+            if (mat == Material.ENDER_PEARL
+                    || mat == Material.CHORUS_FRUIT
+                    || mat == Material.FIREWORK_ROCKET
+                    || mat == Material.WIND_CHARGE
+                    || isRiptideTrident) {
                 event.setCancelled(true);
-                player.sendMessage(Component.text("🚩 Você não pode usar Ender Pearl, Chorus Fruit ou Foguetes enquanto carrega uma bandeira! Corra até a sua base!", NamedTextColor.RED));
+                player.sendMessage(Component.text("🚩 Você não pode usar Ender Pearl, Chorus Fruit, Foguetes, Wind Charge ou Tridente com Riptide enquanto carrega a bandeira! Vá a pé!", NamedTextColor.RED));
                 return;
             }
         }
@@ -138,7 +148,7 @@ public class CtfListener implements Listener {
     public void onBlockPlace(BlockPlaceEvent event) {
         if (ctfManager.isCtfFlagItem(event.getItemInHand())) {
             event.setCancelled(true);
-            event.getPlayer().sendMessage(Component.text("🚩 Você não pode colocar a bandeira no chão! Entre no raio da sua base para capturá-la!", NamedTextColor.RED));
+            event.getPlayer().sendMessage(Component.text("🚩 Você não pode colocar a bandeira no chão! Atacantes devem levá-la a 200 blocos; defensores devem levá-la ao pedestal!", NamedTextColor.RED));
             return;
         }
         if (ctfManager.isActive() && ctfManager.isProtectedFlagOrSupportBlock(event.getBlock())) {
@@ -243,10 +253,20 @@ public class CtfListener implements Listener {
             return;
         }
         Player player = event.getPlayer();
+        PlayerTeleportEvent.TeleportCause cause = event.getCause();
+
+        // Bloqueia entrada no Nether para TODOS os jogadores durante o Capture The Flag
+        if (event.getTo() != null && event.getTo().getWorld() != null
+                && event.getTo().getWorld().getEnvironment() == org.bukkit.World.Environment.NETHER
+                && (event.getFrom().getWorld() == null || event.getFrom().getWorld().getEnvironment() != org.bukkit.World.Environment.NETHER)) {
+            event.setCancelled(true);
+            player.sendMessage(Component.text("🚩 O Nether está bloqueado durante o evento Capture The Flag!", NamedTextColor.RED));
+            return;
+        }
+
         if (!ctfManager.isCarryingFlag(player.getUniqueId())) {
             return;
         }
-        PlayerTeleportEvent.TeleportCause cause = event.getCause();
         if (cause == PlayerTeleportEvent.TeleportCause.ENDER_PEARL
                 || cause == PlayerTeleportEvent.TeleportCause.CHORUS_FRUIT
                 || cause == PlayerTeleportEvent.TeleportCause.NETHER_PORTAL
@@ -255,7 +275,7 @@ public class CtfListener implements Listener {
                 || cause == PlayerTeleportEvent.TeleportCause.COMMAND
                 || cause == PlayerTeleportEvent.TeleportCause.PLUGIN) {
             event.setCancelled(true);
-            player.sendMessage(Component.text("🚩 Você não pode se teleportar ou usar portais enquanto carrega uma bandeira inimiga! Vá correndo até sua base!", NamedTextColor.RED));
+            player.sendMessage(Component.text("🚩 Você não pode se teleportar ou usar portais enquanto carrega a bandeira! Vá a pé!", NamedTextColor.RED));
         }
     }
 
@@ -265,9 +285,16 @@ public class CtfListener implements Listener {
             return;
         }
         Player player = event.getPlayer();
+        if (event.getCause() == PlayerTeleportEvent.TeleportCause.NETHER_PORTAL
+                || (event.getTo() != null && event.getTo().getWorld() != null
+                && event.getTo().getWorld().getEnvironment() == org.bukkit.World.Environment.NETHER)) {
+            event.setCancelled(true);
+            player.sendMessage(Component.text("🚩 O Nether está bloqueado durante o evento Capture The Flag!", NamedTextColor.RED));
+            return;
+        }
         if (ctfManager.isCarryingFlag(player.getUniqueId())) {
             event.setCancelled(true);
-            player.sendMessage(Component.text("🚩 Você não pode usar portais do Nether/End enquanto carrega uma bandeira!", NamedTextColor.RED));
+            player.sendMessage(Component.text("🚩 Você não pode usar portais do Nether/End enquanto carrega a bandeira!", NamedTextColor.RED));
         }
     }
 
@@ -278,7 +305,41 @@ public class CtfListener implements Listener {
         }
         if (event.getEntity() instanceof Player player && ctfManager.isCarryingFlag(player.getUniqueId())) {
             event.setCancelled(true);
-            player.sendActionBar(Component.text("🚩 Você não pode voar de Elytra enquanto carrega uma bandeira!", NamedTextColor.RED));
+            player.sendActionBar(Component.text("🚩 Você não pode voar de Elytra enquanto carrega a bandeira!", NamedTextColor.RED));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onCarrierMount(EntityMountEvent event) {
+        if (!ctfManager.isActive()) {
+            return;
+        }
+        if (event.getEntity() instanceof Player player && ctfManager.isCarryingFlag(player.getUniqueId())) {
+            event.setCancelled(true);
+            player.sendActionBar(Component.text("🚩 Você não pode usar montarias ou veículos enquanto carrega a bandeira!", NamedTextColor.RED));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onCarrierVehicleEnter(VehicleEnterEvent event) {
+        if (!ctfManager.isActive()) {
+            return;
+        }
+        if (event.getEntered() instanceof Player player && ctfManager.isCarryingFlag(player.getUniqueId())) {
+            event.setCancelled(true);
+            player.sendActionBar(Component.text("🚩 Você não pode entrar em barcos, carrinhos ou veículos enquanto carrega a bandeira!", NamedTextColor.RED));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onCarrierRiptide(PlayerRiptideEvent event) {
+        if (!ctfManager.isActive()) {
+            return;
+        }
+        Player player = event.getPlayer();
+        if (ctfManager.isCarryingFlag(player.getUniqueId())) {
+            player.setVelocity(new org.bukkit.util.Vector(0, 0, 0));
+            player.sendActionBar(Component.text("🚩 Riptide bloqueado enquanto carrega a bandeira!", NamedTextColor.RED));
         }
     }
 
@@ -299,7 +360,7 @@ public class CtfListener implements Listener {
     public void onPlayerDropFlag(PlayerDropItemEvent event) {
         if (EventItemProtectionUtil.matchesOrContainedInBundle(event.getItemDrop().getItemStack(), ctfManager::isCtfFlagItem)) {
             event.setCancelled(true);
-            event.getPlayer().sendMessage(Component.text("🚩 Você não pode largar a bandeira! Entre no raio da sua base para ganhar +100 pontos!", NamedTextColor.RED));
+            event.getPlayer().sendMessage(Component.text("🚩 Você não pode largar a bandeira! Leve-a a 200 blocos (atacante) ou de volta ao pedestal (defensor)!", NamedTextColor.RED));
         }
     }
 
@@ -352,7 +413,7 @@ public class CtfListener implements Listener {
         Inventory topInv = event.getView().getTopInventory();
         if (topInv.getType() != InventoryType.CRAFTING && topInv.getType() != InventoryType.CREATIVE) {
             event.setCancelled(true);
-            player.sendMessage(Component.text("🚩 Você não pode guardar a bandeira em baús ou recipientes! Leve-a até a sua base!", NamedTextColor.RED));
+            player.sendMessage(Component.text("🚩 Você não pode guardar a bandeira em baús ou recipientes!", NamedTextColor.RED));
         }
     }
 

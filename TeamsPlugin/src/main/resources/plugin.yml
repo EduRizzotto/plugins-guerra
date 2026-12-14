@@ -19,6 +19,10 @@ commands:
   bifrost:
     description: Entrega o Machado Bifrost para testes (apenas OP/admin; em jogo so dropa em AirDrops).
     usage: /bifrost
+  gerador:
+    description: Entrega um Bloco Gerador Automatico de Cobblestone (apenas OP/admin; jogadores craftam na bancada).
+    aliases: [cobblegen, geradorcobble]
+    usage: /gerador
   airdrop:
     description: Spawna ou gerencia Caixas de Suprimentos (apenas OP/admin).
     aliases: [supplydrop, caixa]
@@ -85,9 +89,9 @@ commands:
     description: Cria ou remove a base protegida do time (30 blocos para cada lado, sem lava e limite de 5 TNTs por time).
     usage: /base <criar|remover|info>
   capturetheflag:
-    description: Inicia ou gerencia o evento Capture The Flag nas bases dos times (apenas OP/admin).
+    description: Inicia ou gerencia o evento Capture The Flag na base do time escolhido (apenas OP/admin).
     aliases: [ctf, roumabandeira]
-    usage: /capturetheflag [iniciar|status|finalizar|parar]
+    usage: /capturetheflag <time|status|finalizar|parar>
   tempestadeend:
     description: Invoca ou gerencia o evento Tempestade do End / Fenda do Vazio (apenas OP/admin).
     aliases: [endstorm, fendaend, tempestade]

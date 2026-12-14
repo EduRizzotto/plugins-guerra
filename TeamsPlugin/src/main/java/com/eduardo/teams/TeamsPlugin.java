@@ -22,6 +22,8 @@ import com.eduardo.teams.bloodmoon.BloodMoonManager;
 import com.eduardo.teams.boatrace.BoatRaceCommand;
 import com.eduardo.teams.boatrace.BoatRaceListener;
 import com.eduardo.teams.boatrace.BoatRaceManager;
+import com.eduardo.teams.cobblegen.CobbleGenListener;
+import com.eduardo.teams.cobblegen.CobbleGenManager;
 import com.eduardo.teams.horserace.HorseRaceCommand;
 import com.eduardo.teams.horserace.HorseRaceListener;
 import com.eduardo.teams.horserace.HorseRaceManager;
@@ -115,6 +117,7 @@ public final class TeamsPlugin extends JavaPlugin {
     private WallBoardManager wallBoardManager;
     private TrackerHornManager trackerHornManager;
     private BifrostManager bifrostManager;
+    private CobbleGenManager cobbleGenManager;
     private AirDropManager airDropManager;
     private HuntManager huntManager;
     private QuestManager questManager;
@@ -165,6 +168,8 @@ public final class TeamsPlugin extends JavaPlugin {
 
         this.trackerHornManager = new TrackerHornManager(this);
         this.trackerHornManager.registerRecipe();
+
+        this.cobbleGenManager = new CobbleGenManager(this);
 
         this.bifrostManager = new BifrostManager(this, this.teamManager);
 
@@ -274,6 +279,33 @@ public final class TeamsPlugin extends JavaPlugin {
                 player.getInventory().addItem(this.bifrostManager.createBifrostItem());
                 player.sendMessage(Component.text("⚡ Você recebeu o Machado Bifrost! (Shift + Botão Direito para salvar posição, segure Botão Direito por 10s para teleportar)", NamedTextColor.AQUA));
                 return true;
+            });
+        }
+
+        PluginCommand geradorCmd = getCommand("gerador");
+        if (geradorCmd != null) {
+            geradorCmd.setExecutor((sender, command, label, args) -> {
+                if (!(sender instanceof Player player)) {
+                    sender.sendMessage(Component.text("Apenas jogadores podem usar este comando.", NamedTextColor.RED));
+                    return true;
+                }
+                if (!player.isOp() && !player.hasPermission("teams.admin")) {
+                    player.sendMessage(Component.text("⚙ Você não tem permissão! Crafte na bancada (7 Pedregulhos ou Deepslate + 1 Balde de Água + 1 Balde de Lava).", NamedTextColor.RED));
+                    return true;
+                }
+                CobbleGenManager.GeneratorType type = (args.length > 0 && args[0].equalsIgnoreCase("deepslate"))
+                        ? CobbleGenManager.GeneratorType.DEEPSLATE
+                        : CobbleGenManager.GeneratorType.COBBLE;
+                player.getInventory().addItem(this.cobbleGenManager.createGeneratorItem(type));
+                player.sendMessage(Component.text("⚙ Você recebeu: " + type.getDisplayName() + " (1 a cada " + type.getIntervalSeconds() + "s)! Coloque em cima de um Funil.", NamedTextColor.GREEN));
+                return true;
+            });
+            geradorCmd.setTabCompleter((sender, command, alias, args) -> {
+                if ((!sender.isOp() && !sender.hasPermission("teams.admin")) || args.length != 1) {
+                    return java.util.List.of();
+                }
+                String p = args[0].toLowerCase(java.util.Locale.ROOT);
+                return java.util.List.of("cobble", "deepslate").stream().filter(s -> s.startsWith(p)).toList();
             });
         }
 
@@ -538,6 +570,7 @@ public final class TeamsPlugin extends JavaPlugin {
         pm.registerEvents(new PlayerChatAndJoinListener(this, this.teamManager, teamCommand), this);
         pm.registerEvents(new WallBoardListener(this, this.wallBoardManager), this);
         pm.registerEvents(hornListener, this);
+        pm.registerEvents(new CobbleGenListener(this.cobbleGenManager), this);
         pm.registerEvents(new BifrostListener(this.bifrostManager, this.teamManager), this);
         pm.registerEvents(airDropListener, this);
         pm.registerEvents(new HuntListener(this, this.huntManager), this);
@@ -599,6 +632,7 @@ public final class TeamsPlugin extends JavaPlugin {
     }
 
     public TeamManager getTeamManager() { return this.teamManager; }
+    public BaseManager getBaseManager() { return this.baseManager; }
     public AirDropManager getAirDropManager() { return this.airDropManager; }
     public HuntManager getHuntManager() { return this.huntManager; }
     public RelicManager getRelicManager() { return this.relicManager; }
@@ -687,6 +721,9 @@ public final class TeamsPlugin extends JavaPlugin {
         }
         if (this.trackerHornManager != null) {
             this.trackerHornManager.unregisterRecipe();
+        }
+        if (this.cobbleGenManager != null) {
+            this.cobbleGenManager.shutdown();
         }
         if (this.bifrostManager != null) {
             this.bifrostManager.shutdown();
