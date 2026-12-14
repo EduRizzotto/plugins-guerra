@@ -148,7 +148,7 @@ public class CtfCommand implements CommandExecutor, TabCompleter {
         }
         sender.sendMessage(Component.text(" • Comandos ADM: ", NamedTextColor.GRAY)
                 .append(Component.text("/capturetheflag finalizar", NamedTextColor.GREEN))
-                .append(Component.text(" (entrega +200 pts à defesa) | ", NamedTextColor.GRAY))
+                .append(Component.text(" (entrega +300 pts à defesa) | ", NamedTextColor.GRAY))
                 .append(Component.text("/capturetheflag parar", NamedTextColor.RED))
                 .append(Component.text(" (cancela)", NamedTextColor.GRAY)));
     }
@@ -162,7 +162,7 @@ public class CtfCommand implements CommandExecutor, TabCompleter {
         sender.sendMessage(Component.text(" • /capturetheflag status", NamedTextColor.YELLOW)
                 .append(Component.text(" — Mostra o status, distância da bandeira e tempo restante", NamedTextColor.GRAY)));
         sender.sendMessage(Component.text(" • /capturetheflag finalizar", NamedTextColor.YELLOW)
-                .append(Component.text(" — Encerra o evento premiando +200 pts se a defesa segurou", NamedTextColor.GRAY)));
+                .append(Component.text(" — Encerra o evento premiando +300 pts se a defesa segurou", NamedTextColor.GRAY)));
         sender.sendMessage(Component.text(" • /capturetheflag parar", NamedTextColor.YELLOW)
                 .append(Component.text(" — Cancela o evento e remove a bandeira sem bônus final", NamedTextColor.GRAY)));
         sender.sendMessage(Component.text(" • Times com base criada: ", NamedTextColor.GRAY)

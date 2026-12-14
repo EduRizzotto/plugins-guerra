@@ -64,8 +64,8 @@ import java.util.UUID;
  */
 public class CtfManager {
 
-    public static final int POINTS_CAPTURE_FLAG = 100;
-    public static final int POINTS_DEFEND_FLAG = 200;
+    public static final int POINTS_CAPTURE_FLAG = 200;
+    public static final int POINTS_DEFEND_FLAG = 300;
     public static final int DEFAULT_DURATION_SECONDS = 3600; // 1 hora
     public static final int DROPPED_FLAG_RETURN_SECONDS = 60;
     public static final double CAPTURE_ESCAPE_DISTANCE = 200.0;
