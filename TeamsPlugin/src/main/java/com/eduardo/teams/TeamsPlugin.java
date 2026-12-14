@@ -57,6 +57,7 @@ import com.eduardo.teams.dimension.DimensionLockManager;
 import com.eduardo.teams.doom.DoomCommand;
 import com.eduardo.teams.doom.DoomListener;
 import com.eduardo.teams.doom.DoomManager;
+import com.eduardo.teams.easteregg.DoomWatcherManager;
 import com.eduardo.teams.endstorm.EndStormCommand;
 import com.eduardo.teams.endstorm.EndStormListener;
 import com.eduardo.teams.endstorm.EndStormManager;
@@ -131,6 +132,7 @@ public final class TeamsPlugin extends JavaPlugin {
     private ZoneManager zoneManager;
     private BaseManager baseManager;
     private CtfManager ctfManager;
+    private DoomWatcherManager doomWatcherManager;
     private EndStormManager endStormManager;
     private NetherStormManager netherStormManager;
     private BattleRoyaleManager battleRoyaleManager;
@@ -214,6 +216,7 @@ public final class TeamsPlugin extends JavaPlugin {
         BaseCommand baseCommand = new BaseCommand(this.baseManager, this.teamManager);
 
         this.ctfManager = new CtfManager(this, this.teamManager, this.baseManager);
+        this.doomWatcherManager = new DoomWatcherManager(this);
         this.ctfManager.setCompassManager(this.compassManager);
         baseCommand.setCtfManager(this.ctfManager);
         CtfCommand ctfCommand = new CtfCommand(this.ctfManager);
@@ -554,6 +557,35 @@ public final class TeamsPlugin extends JavaPlugin {
             eventosCmd.setTabCompleter(autoEventCommand);
         }
 
+        PluginCommand destinoCmd = getCommand("destino");
+        if (destinoCmd != null) {
+            destinoCmd.setExecutor((sender, command, label, args) -> {
+                if (!sender.isOp() && !sender.hasPermission("teams.admin")) {
+                    sender.sendMessage("§cApenas administradores podem usar este comando.");
+                    return true;
+                }
+                Player target = null;
+                if (args.length >= 1) {
+                    target = Bukkit.getPlayerExact(args[0]);
+                    if (target == null) {
+                        sender.sendMessage("§cJogador \"" + args[0] + "\" não encontrado ou offline.");
+                        return true;
+                    }
+                } else if (sender instanceof Player p) {
+                    target = p;
+                }
+                boolean ok = (target != null)
+                        ? this.doomWatcherManager.spawnNearPlayer(target)
+                        : this.doomWatcherManager.trySpawnRandomWatcher();
+                if (ok) {
+                    sender.sendMessage("§2👁 Observador do Destino invocado silenciosamente" + (target != null ? " perto de §e" + target.getName() : "") + "§2.");
+                } else {
+                    sender.sendMessage("§cNão foi possível encontrar um local escondido adequado agora. Tente novamente em campo aberto.");
+                }
+                return true;
+            });
+        }
+
         TrackerHornListener hornListener = new TrackerHornListener(this.trackerHornManager, this.teamManager);
         hornListener.setQuestManager(this.questManager);
 
@@ -661,6 +693,9 @@ public final class TeamsPlugin extends JavaPlugin {
         }
         if (this.ctfManager != null) {
             this.ctfManager.shutdown();
+        }
+        if (this.doomWatcherManager != null) {
+            this.doomWatcherManager.shutdown();
         }
         if (this.endStormManager != null) {
             this.endStormManager.shutdown();

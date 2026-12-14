@@ -155,6 +155,10 @@ commands:
     description: Mostra ou controla o agendador automatico de eventos (apenas OP/admin).
     aliases: [agendador, autoeventos]
     usage: /eventos [status|proximo|pausar|retomar]
+  destino:
+    description: Faz o observador do Doutor Destino aparecer perto de um jogador (apenas OP/admin).
+    aliases: [doomwatcher, observador]
+    usage: /destino [jogador]
 permissions:
   teams.admin:
     description: Permite pegar e gerenciar as molduras de placar do servidor.
