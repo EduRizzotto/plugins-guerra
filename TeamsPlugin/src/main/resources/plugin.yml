@@ -86,7 +86,7 @@ commands:
     aliases: [zonasegura, protegerpvp]
     usage: /safezone <x1> <y1> <z1> <x2> <y2> <z2> [nome] | listar | remover <nome> | limpar
   base:
-    description: Cria ou remove a base protegida do time (30 blocos para cada lado, sem lava e limite de 5 TNTs por time).
+    description: Cria ou remove a base protegida do time (50 blocos para cada lado e altura, blocos originais protegidos, sem lava e limite de 5 TNTs por time).
     usage: /base <criar|remover|info>
   capturetheflag:
     description: Inicia ou gerencia o evento Capture The Flag na base do time escolhido (apenas OP/admin).
@@ -159,6 +159,10 @@ commands:
     description: Faz o observador do Doutor Destino aparecer perto de um jogador (apenas OP/admin).
     aliases: [doomwatcher, observador]
     usage: /destino [jogador]
+  silencioso:
+    description: Spawna um evento silencioso solo (airdrop, meteoro ou tesouro) perto de um jogador sem aviso global (apenas OP/admin).
+    aliases: [eventosilencioso, silent]
+    usage: /silencioso [jogador|airdrop|meteoro|tesouro] [airdrop|meteoro|tesouro]
 permissions:
   teams.admin:
     description: Permite pegar e gerenciar as molduras de placar do servidor.

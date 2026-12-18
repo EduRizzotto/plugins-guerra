@@ -13,6 +13,7 @@ import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.EntityEquipment;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.LeatherArmorMeta;
 import org.bukkit.inventory.meta.SkullMeta;
@@ -137,6 +138,14 @@ public class DoomWatcherManager {
             as.setCanPickupItems(false);
             as.setCustomNameVisible(false);
             as.setPersistent(false);
+            as.addDisabledSlots(
+                    EquipmentSlot.HEAD,
+                    EquipmentSlot.CHEST,
+                    EquipmentSlot.LEGS,
+                    EquipmentSlot.FEET,
+                    EquipmentSlot.HAND,
+                    EquipmentSlot.OFF_HAND
+            );
 
             EntityEquipment eq = as.getEquipment();
             if (eq != null) {

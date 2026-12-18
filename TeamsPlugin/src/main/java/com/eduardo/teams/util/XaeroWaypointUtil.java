@@ -1,7 +1,6 @@
 package com.eduardo.teams.util;
 
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
@@ -30,22 +29,23 @@ public final class XaeroWaypointUtil {
 
     /**
      * Anexa o codigo invisivel do Xaero Fair-Play diretamente ao Component (ex: joinMessage)
-     * sem gerar nenhuma linha vazia ou barra extra no chat.
+     * preservando literalmente os caracteres '§' para que o cliente do Xaero's Minimap/World Map
+     * reconheça o Fair-Play Mode (bloqueando radar de entidades e modo caverna).
      */
     public static Component appendFairPlayCode(Component base) {
         if (base == null) {
             return null;
         }
-        return base.append(LegacyComponentSerializer.legacySection().deserialize(XAERO_COMBINED_FAIR_PLAY_CODE));
+        return base.append(Component.text(XAERO_COMBINED_FAIR_PLAY_CODE));
     }
 
     /**
      * Envia diretamente para o jogador o codigo invisivel do Xaero Fair-Play
-     * (bloqueia modo caverna e radar de entidades/jogadores no minimapa).
+     * usando Component.text literal (sem LegacyComponentSerializer, que destruia os codigos §).
      */
     public static void sendFairPlayCode(Player player) {
         if (player != null && player.isOnline()) {
-            player.sendMessage(LegacyComponentSerializer.legacySection().deserialize(XAERO_COMBINED_FAIR_PLAY_CODE));
+            player.sendMessage(Component.text(XAERO_COMBINED_FAIR_PLAY_CODE));
         }
     }
 

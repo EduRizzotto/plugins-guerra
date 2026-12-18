@@ -58,6 +58,8 @@ import com.eduardo.teams.doom.DoomCommand;
 import com.eduardo.teams.doom.DoomListener;
 import com.eduardo.teams.doom.DoomManager;
 import com.eduardo.teams.easteregg.DoomWatcherManager;
+import com.eduardo.teams.silent.SilentEventListener;
+import com.eduardo.teams.silent.SilentEventManager;
 import com.eduardo.teams.endstorm.EndStormCommand;
 import com.eduardo.teams.endstorm.EndStormListener;
 import com.eduardo.teams.endstorm.EndStormManager;
@@ -133,6 +135,7 @@ public final class TeamsPlugin extends JavaPlugin {
     private BaseManager baseManager;
     private CtfManager ctfManager;
     private DoomWatcherManager doomWatcherManager;
+    private SilentEventManager silentEventManager;
     private EndStormManager endStormManager;
     private NetherStormManager netherStormManager;
     private BattleRoyaleManager battleRoyaleManager;
@@ -217,6 +220,7 @@ public final class TeamsPlugin extends JavaPlugin {
 
         this.ctfManager = new CtfManager(this, this.teamManager, this.baseManager);
         this.doomWatcherManager = new DoomWatcherManager(this);
+        this.silentEventManager = new SilentEventManager(this, this.teamManager, this.baseManager, this.zoneManager);
         this.ctfManager.setCompassManager(this.compassManager);
         baseCommand.setCtfManager(this.ctfManager);
         CtfCommand ctfCommand = new CtfCommand(this.ctfManager);
@@ -586,6 +590,69 @@ public final class TeamsPlugin extends JavaPlugin {
             });
         }
 
+        PluginCommand silenciosoCmd = getCommand("silencioso");
+        if (silenciosoCmd != null) {
+            silenciosoCmd.setExecutor((sender, command, label, args) -> {
+                if (!sender.isOp() && !sender.hasPermission("teams.admin")) {
+                    sender.sendMessage("§cApenas administradores podem usar este comando.");
+                    return true;
+                }
+                Player target = null;
+                SilentEventManager.SilentType type = null;
+                if (args.length >= 1) {
+                    SilentEventManager.SilentType parsedFirst = SilentEventManager.parseType(args[0]);
+                    if (parsedFirst != null) {
+                        type = parsedFirst;
+                        if (sender instanceof Player p) {
+                            target = p;
+                        }
+                    } else {
+                        target = Bukkit.getPlayerExact(args[0]);
+                        if (target == null) {
+                            sender.sendMessage("§cJogador ou tipo inválido! Use: /silencioso [jogador] [airdrop|meteoro|tesouro]");
+                            return true;
+                        }
+                        if (args.length >= 2) {
+                            type = SilentEventManager.parseType(args[1]);
+                        }
+                    }
+                } else if (sender instanceof Player p) {
+                    target = p;
+                }
+
+                boolean ok = (target != null)
+                        ? this.silentEventManager.spawnNearPlayer(target, type)
+                        : this.silentEventManager.trySpawnRandomSilentEvent();
+                if (ok) {
+                    sender.sendMessage("§a✔ Evento Silencioso spawnado" + (target != null ? " perto de §e" + target.getName() : "") + "§a (sem anúncio global).");
+                } else {
+                    sender.sendMessage("§cNão foi possível encontrar um local seguro no Overworld (fora de bases/safezones) perto do alvo agora.");
+                }
+                return true;
+            });
+            silenciosoCmd.setTabCompleter((sender, command, alias, args) -> {
+                if (!sender.isOp() && !sender.hasPermission("teams.admin")) {
+                    return java.util.Collections.emptyList();
+                }
+                java.util.List<String> opts = new java.util.ArrayList<>();
+                if (args.length == 1) {
+                    opts.add("airdrop");
+                    opts.add("meteoro");
+                    opts.add("tesouro");
+                    for (Player p : Bukkit.getOnlinePlayers()) {
+                        opts.add(p.getName());
+                    }
+                } else if (args.length == 2) {
+                    opts.add("airdrop");
+                    opts.add("meteoro");
+                    opts.add("tesouro");
+                }
+                String prefix = args[args.length - 1].toLowerCase(java.util.Locale.ROOT);
+                opts.removeIf(s -> !s.toLowerCase(java.util.Locale.ROOT).startsWith(prefix));
+                return opts;
+            });
+        }
+
         TrackerHornListener hornListener = new TrackerHornListener(this.trackerHornManager, this.teamManager);
         hornListener.setQuestManager(this.questManager);
 
@@ -630,6 +697,7 @@ public final class TeamsPlugin extends JavaPlugin {
         pm.registerEvents(new BankHeistListener(this.bankHeistManager), this);
         pm.registerEvents(new SpiderNestListener(this.spiderNestManager), this);
         pm.registerEvents(new SkyHuntListener(this.skyHuntManager), this);
+        pm.registerEvents(new SilentEventListener(this.silentEventManager), this);
         pm.registerEvents(new EventCompassListener(this.compassManager, null), this);
 
         BukkitVoicechatService vcService = getServer().getServicesManager().load(BukkitVoicechatService.class);
@@ -696,6 +764,9 @@ public final class TeamsPlugin extends JavaPlugin {
         }
         if (this.doomWatcherManager != null) {
             this.doomWatcherManager.shutdown();
+        }
+        if (this.silentEventManager != null) {
+            this.silentEventManager.shutdown();
         }
         if (this.endStormManager != null) {
             this.endStormManager.shutdown();
@@ -779,7 +850,7 @@ public final class TeamsPlugin extends JavaPlugin {
             this.zoneManager.saveZones();
         }
         if (this.baseManager != null) {
-            this.baseManager.saveBases();
+            this.baseManager.shutdown();
         }
         if (this.pvpManager != null) {
             this.pvpManager.saveState();

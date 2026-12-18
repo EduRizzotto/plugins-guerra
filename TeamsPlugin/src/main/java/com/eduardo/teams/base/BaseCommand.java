@@ -23,7 +23,7 @@ import java.util.Map;
 
 /**
  * Comando /base:
- * - /base criar   -> (Lider do time) Cria a unica base do time protegendo 30 blocos para cada lado
+ * - /base criar   -> (Lider do time) Cria a unica base do time protegendo 50 blocos para cada lado e 50 de altura
  * - /base remover -> (Lider do time) Remove a base atual do time
  * - /base info    -> Mostra informacoes da base do time ou da base na posicao atual
  */
@@ -93,7 +93,7 @@ public class BaseCommand implements CommandExecutor, TabCompleter {
         Location loc = player.getLocation();
         TeamBase overlap = baseManager.findOverlappingBase(loc.getWorld().getName(), loc.getBlockX(), loc.getBlockZ(), team.getName());
         if (overlap != null) {
-            player.sendMessage(Component.text("Esta área (30 blocos para cada lado) sobrepõe a base do time ", NamedTextColor.RED)
+            player.sendMessage(Component.text("Esta área (" + BaseManager.BASE_RADIUS + " blocos para cada lado) sobrepõe a base do time ", NamedTextColor.RED)
                     .append(Component.text(overlap.getTeamDisplayName(), NamedTextColor.YELLOW, TextDecoration.BOLD))
                     .append(Component.text("! Afaste-se mais para criar sua base.", NamedTextColor.RED)));
             return;
@@ -106,10 +106,10 @@ public class BaseCommand implements CommandExecutor, TabCompleter {
                 .append(Component.text(" criada com sucesso!", NamedTextColor.GREEN, TextDecoration.BOLD)));
         player.sendMessage(Component.text(" • Centro: ", NamedTextColor.GRAY)
                 .append(Component.text("X: " + created.getCenterX() + ", Y: " + created.getCenterY() + ", Z: " + created.getCenterZ(), NamedTextColor.WHITE)));
-        player.sendMessage(Component.text(" • Área protegida (30 blocos para cada lado): ", NamedTextColor.GRAY)
-                .append(Component.text("X [" + created.getMinX() + " até " + created.getMaxX() + "] | Z [" + created.getMinZ() + " até " + created.getMaxZ() + "]", NamedTextColor.AQUA)));
+        player.sendMessage(Component.text(" • Área protegida (" + BaseManager.BASE_RADIUS + " blocos p/ cada lado e altura): ", NamedTextColor.GRAY)
+                .append(Component.text("X [" + created.getMinX() + ".." + created.getMaxX() + "] | Y [" + created.getMinY() + ".." + created.getMaxY() + "] | Z [" + created.getMinZ() + ".." + created.getMaxZ() + "]", NamedTextColor.AQUA)));
         player.sendMessage(Component.text(" • Regras da Base: ", NamedTextColor.GOLD)
-                .append(Component.text("Proibido colocar lava | Máx. 5 TNTs por time a cada 3 dias | Blocos normais liberados.", NamedTextColor.YELLOW)));
+                .append(Component.text("Inimigos NÃO podem quebrar blocos pré-existentes (só com TNT, máx. 5/time a cada 3 dias) | Blocos colocados após o comando são quebráveis | Sem lava, camas ou Bifrost inimiga.", NamedTextColor.YELLOW)));
         player.sendMessage(Component.empty());
     }
 
@@ -166,8 +166,8 @@ public class BaseCommand implements CommandExecutor, TabCompleter {
                 .append(Component.text(targetBase.getWorldName(), NamedTextColor.WHITE)));
         player.sendMessage(Component.text(" • Centro: ", NamedTextColor.GRAY)
                 .append(Component.text("X: " + targetBase.getCenterX() + ", Y: " + targetBase.getCenterY() + ", Z: " + targetBase.getCenterZ(), NamedTextColor.WHITE)));
-        player.sendMessage(Component.text(" • Área (30 blocos p/ cada lado): ", NamedTextColor.GRAY)
-                .append(Component.text("X [" + targetBase.getMinX() + ".." + targetBase.getMaxX() + "], Z [" + targetBase.getMinZ() + ".." + targetBase.getMaxZ() + "]", NamedTextColor.AQUA)));
+        player.sendMessage(Component.text(" • Área (" + BaseManager.BASE_RADIUS + " blocos p/ cada lado e altura): ", NamedTextColor.GRAY)
+                .append(Component.text("X [" + targetBase.getMinX() + ".." + targetBase.getMaxX() + "], Y [" + targetBase.getMinY() + ".." + targetBase.getMaxY() + "], Z [" + targetBase.getMinZ() + ".." + targetBase.getMaxZ() + "]", NamedTextColor.AQUA)));
 
         Map<String, TntQuota> tntMap = targetBase.getActiveTntQuotas();
         if (tntMap.isEmpty()) {
@@ -189,7 +189,7 @@ public class BaseCommand implements CommandExecutor, TabCompleter {
     private void sendUsage(Player player) {
         player.sendMessage(Component.text("🏰 Comandos de Base do Time:", NamedTextColor.GOLD, TextDecoration.BOLD));
         player.sendMessage(Component.text(" • /base criar", NamedTextColor.YELLOW)
-                .append(Component.text(" — (Líder) Cria a base do time (30 blocos para cada lado)", NamedTextColor.GRAY)));
+                .append(Component.text(" — (Líder) Cria a base do time (" + BaseManager.BASE_RADIUS + " blocos para cada lado e altura)", NamedTextColor.GRAY)));
         player.sendMessage(Component.text(" • /base remover", NamedTextColor.YELLOW)
                 .append(Component.text(" — (Líder) Remove a base atual do time", NamedTextColor.GRAY)));
         player.sendMessage(Component.text(" • /base info", NamedTextColor.YELLOW)

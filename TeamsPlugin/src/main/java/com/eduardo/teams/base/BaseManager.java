@@ -1,32 +1,37 @@
 package com.eduardo.teams.base;
 
 import com.eduardo.teams.TeamsPlugin;
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.scheduler.BukkitTask;
 
 import java.io.File;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Gerencia as bases dos times (/base criar e /base remover).
- * Cada time pode ter no maximo 1 base (30 blocos para cada lado a partir do centro).
+ * Cada time pode ter no maximo 1 base (50 blocos para cada lado e 50 de altura a partir do centro).
  * Dentro da base:
  * - Proibido colocar lava
- * - Cada time pode colocar e explodir no maximo 5 TNTs
- * - Qualquer outro bloco pode ser colocado e quebrado livremente
+ * - Cada time pode colocar e explodir no maximo 5 TNTs a cada 3 dias
+ * - Blocos ja existentes antes do /base criar NAO podem ser quebrados por times adversarios (apenas via TNT ou pelo time dono)
+ * - Blocos colocados DEPOIS do /base criar podem ser colocados e quebrados normalmente por qualquer time
  */
 public class BaseManager {
 
-    public static final int BASE_RADIUS = 30;
-    public static final int BASE_VERTICAL_RADIUS = 30;
+    public static final int BASE_RADIUS = 50;
+    public static final int BASE_VERTICAL_RADIUS = 50;
     public static final int MAX_TNT_PER_TEAM = 5;
     public static final long TNT_CYCLE_DURATION_MS = 3L * 24L * 60L * 60L * 1000L; // 3 dias (72 horas)
 
@@ -78,6 +83,8 @@ public class BaseManager {
         private final int centerY;
         private final int centerZ;
         private final Map<String, TntQuota> tntQuotasByTeam = new LinkedHashMap<>();
+        // Coordenadas relativas empacotadas de blocos colocados DEPOIS do /base criar (quebraveis por inimigos)
+        private final Set<Integer> postCreationBlocks = new HashSet<>();
 
         public TeamBase(String teamKey, String teamDisplayName, String worldName, int centerX, int centerY, int centerZ) {
             this.teamKey = teamKey.toLowerCase(Locale.ROOT);
@@ -250,6 +257,100 @@ public class BaseManager {
                 }
             }
         }
+
+        private int packRelative(int x, int y, int z) {
+            int dx = x - centerX + BASE_RADIUS;
+            int dy = y - centerY + BASE_VERTICAL_RADIUS;
+            int dz = z - centerZ + BASE_RADIUS;
+            return dx | (dy << 8) | (dz << 16);
+        }
+
+        public boolean markPostCreationBlock(org.bukkit.block.Block block) {
+            if (!contains(block)) {
+                return false;
+            }
+            return postCreationBlocks.add(packRelative(block.getX(), block.getY(), block.getZ()));
+        }
+
+        public boolean markPostCreationBlock(Location loc) {
+            if (!contains(loc)) {
+                return false;
+            }
+            return postCreationBlocks.add(packRelative(loc.getBlockX(), loc.getBlockY(), loc.getBlockZ()));
+        }
+
+        public boolean unmarkPostCreationBlock(org.bukkit.block.Block block) {
+            if (!contains(block)) {
+                return false;
+            }
+            return postCreationBlocks.remove(packRelative(block.getX(), block.getY(), block.getZ()));
+        }
+
+        public boolean unmarkPostCreationBlock(Location loc) {
+            if (!contains(loc)) {
+                return false;
+            }
+            return postCreationBlocks.remove(packRelative(loc.getBlockX(), loc.getBlockY(), loc.getBlockZ()));
+        }
+
+        public boolean isPostCreationBlock(org.bukkit.block.Block block) {
+            if (!contains(block)) {
+                return false;
+            }
+            return postCreationBlocks.contains(packRelative(block.getX(), block.getY(), block.getZ()));
+        }
+
+        public boolean isPostCreationBlock(Location loc) {
+            if (!contains(loc)) {
+                return false;
+            }
+            return postCreationBlocks.contains(packRelative(loc.getBlockX(), loc.getBlockY(), loc.getBlockZ()));
+        }
+
+        public boolean isProtectedOriginalBlock(org.bukkit.block.Block block) {
+            return contains(block) && !isPostCreationBlock(block);
+        }
+
+        public boolean isProtectedOriginalBlock(Location loc) {
+            return contains(loc) && !isPostCreationBlock(loc);
+        }
+
+        public Set<Integer> getPostCreationBlocksRaw() {
+            return Collections.unmodifiableSet(postCreationBlocks);
+        }
+
+        public void loadPostCreationBlocksFromString(String encoded) {
+            postCreationBlocks.clear();
+            if (encoded == null || encoded.isBlank()) {
+                return;
+            }
+            String[] tokens = encoded.split(",");
+            for (String token : tokens) {
+                if (token.isEmpty()) {
+                    continue;
+                }
+                try {
+                    postCreationBlocks.add(Integer.parseInt(token, 16));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+
+        public String encodePostCreationBlocksToString() {
+            if (postCreationBlocks.isEmpty()) {
+                return "";
+            }
+            StringBuilder sb = new StringBuilder(postCreationBlocks.size() * 7);
+            boolean first = true;
+            for (int packed : postCreationBlocks) {
+                if (!first) {
+                    sb.append(',');
+                }
+                sb.append(Integer.toHexString(packed));
+                first = false;
+            }
+            return sb.toString();
+        }
     }
 
     private final TeamsPlugin plugin;
@@ -257,11 +358,29 @@ public class BaseManager {
     private final Map<String, TeamBase> basesByTeam = new LinkedHashMap<>();
     // Rastreia blocos de TNT colocados (ainda nao explodidos) -> teamKey que colocou
     private final Map<Location, String> placedUnignitedTnt = new HashMap<>();
+    private boolean dirty = false;
+    private final BukkitTask autosaveTask;
 
     public BaseManager(TeamsPlugin plugin) {
         this.plugin = plugin;
         this.basesFile = new File(plugin.getDataFolder(), "bases.yml");
         loadBases();
+        this.autosaveTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+            if (dirty) {
+                saveBases();
+            }
+        }, 200L, 200L);
+    }
+
+    public void markDirty() {
+        this.dirty = true;
+    }
+
+    public void shutdown() {
+        if (this.autosaveTask != null) {
+            this.autosaveTask.cancel();
+        }
+        saveBases();
     }
 
     public TeamBase getBaseByTeam(String teamName) {
@@ -396,6 +515,7 @@ public class BaseManager {
                     }
                 }
             }
+            base.loadPostCreationBlocksFromString(bSec.getString("postCreationBlocks", ""));
             basesByTeam.put(teamKey.toLowerCase(Locale.ROOT), base);
         }
         if (!basesByTeam.isEmpty()) {
@@ -404,6 +524,7 @@ public class BaseManager {
     }
 
     public void saveBases() {
+        this.dirty = false;
         if (!plugin.getDataFolder().exists()) {
             plugin.getDataFolder().mkdirs();
         }
@@ -418,6 +539,10 @@ public class BaseManager {
             for (Map.Entry<String, TntQuota> entry : base.getActiveTntQuotas().entrySet()) {
                 cfg.set(path + ".tntUsed." + entry.getKey() + ".count", entry.getValue().getCount());
                 cfg.set(path + ".tntUsed." + entry.getKey() + ".startMs", entry.getValue().getCycleStartMs());
+            }
+            String encodedBlocks = base.encodePostCreationBlocksToString();
+            if (!encodedBlocks.isEmpty()) {
+                cfg.set(path + ".postCreationBlocks", encodedBlocks);
             }
         }
         try {
