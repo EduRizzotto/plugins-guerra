@@ -58,6 +58,9 @@ import com.eduardo.teams.doom.DoomCommand;
 import com.eduardo.teams.doom.DoomListener;
 import com.eduardo.teams.doom.DoomManager;
 import com.eduardo.teams.easteregg.DoomWatcherManager;
+import com.eduardo.teams.incursion.IncursionCommand;
+import com.eduardo.teams.incursion.IncursionListener;
+import com.eduardo.teams.incursion.IncursionManager;
 import com.eduardo.teams.silent.SilentEventListener;
 import com.eduardo.teams.silent.SilentEventManager;
 import com.eduardo.teams.endstorm.EndStormCommand;
@@ -136,6 +139,7 @@ public final class TeamsPlugin extends JavaPlugin {
     private CtfManager ctfManager;
     private DoomWatcherManager doomWatcherManager;
     private SilentEventManager silentEventManager;
+    private IncursionManager incursionManager;
     private EndStormManager endStormManager;
     private NetherStormManager netherStormManager;
     private BattleRoyaleManager battleRoyaleManager;
@@ -221,6 +225,10 @@ public final class TeamsPlugin extends JavaPlugin {
         this.ctfManager = new CtfManager(this, this.teamManager, this.baseManager);
         this.doomWatcherManager = new DoomWatcherManager(this);
         this.silentEventManager = new SilentEventManager(this, this.teamManager, this.baseManager, this.zoneManager);
+        this.incursionManager = new IncursionManager(this, this.teamManager);
+        this.incursionManager.setBaseManager(this.baseManager);
+        this.incursionManager.setZoneManager(this.zoneManager);
+        this.incursionManager.setCompassManager(this.compassManager);
         this.ctfManager.setCompassManager(this.compassManager);
         baseCommand.setCtfManager(this.ctfManager);
         CtfCommand ctfCommand = new CtfCommand(this.ctfManager);
@@ -590,6 +598,13 @@ public final class TeamsPlugin extends JavaPlugin {
             });
         }
 
+        IncursionCommand incursionCommand = new IncursionCommand(this.incursionManager);
+        PluginCommand incursaoCmd = getCommand("incursao");
+        if (incursaoCmd != null) {
+            incursaoCmd.setExecutor(incursionCommand);
+            incursaoCmd.setTabCompleter(incursionCommand);
+        }
+
         PluginCommand silenciosoCmd = getCommand("silencioso");
         if (silenciosoCmd != null) {
             silenciosoCmd.setExecutor((sender, command, label, args) -> {
@@ -698,12 +713,16 @@ public final class TeamsPlugin extends JavaPlugin {
         pm.registerEvents(new SpiderNestListener(this.spiderNestManager), this);
         pm.registerEvents(new SkyHuntListener(this.skyHuntManager), this);
         pm.registerEvents(new SilentEventListener(this.silentEventManager), this);
+        pm.registerEvents(new IncursionListener(this.incursionManager), this);
         pm.registerEvents(new EventCompassListener(this.compassManager, null), this);
 
         BukkitVoicechatService vcService = getServer().getServicesManager().load(BukkitVoicechatService.class);
         if (vcService != null) {
             TeamVoicechatIntegration vcIntegration = new TeamVoicechatIntegration(this, this.teamManager);
             this.teamManager.setVoicechatIntegration(vcIntegration);
+            if (this.incursionManager != null) {
+                this.incursionManager.setVoicechatIntegration(vcIntegration);
+            }
             vcService.registerPlugin(vcIntegration);
             getLogger().info("Integracao com Simple Voice Chat registrada com sucesso!");
         } else {
@@ -767,6 +786,9 @@ public final class TeamsPlugin extends JavaPlugin {
         }
         if (this.silentEventManager != null) {
             this.silentEventManager.shutdown();
+        }
+        if (this.incursionManager != null) {
+            this.incursionManager.shutdown();
         }
         if (this.endStormManager != null) {
             this.endStormManager.shutdown();

@@ -4,19 +4,28 @@ import com.eduardo.teams.TeamsPlugin;
 import com.eduardo.teams.manager.TeamManager;
 import com.eduardo.teams.model.Team;
 import de.maxhenkel.voicechat.api.Group;
+import de.maxhenkel.voicechat.api.VolumeCategory;
 import de.maxhenkel.voicechat.api.VoicechatApi;
 import de.maxhenkel.voicechat.api.VoicechatConnection;
 import de.maxhenkel.voicechat.api.VoicechatPlugin;
 import de.maxhenkel.voicechat.api.VoicechatServerApi;
+import de.maxhenkel.voicechat.api.audiochannel.AudioPlayer;
+import de.maxhenkel.voicechat.api.audiochannel.StaticAudioChannel;
 import de.maxhenkel.voicechat.api.events.CreateGroupEvent;
 import de.maxhenkel.voicechat.api.events.EventRegistration;
 import de.maxhenkel.voicechat.api.events.JoinGroupEvent;
 import de.maxhenkel.voicechat.api.events.VoicechatServerStartedEvent;
+import de.maxhenkel.voicechat.api.mp3.Mp3Decoder;
+import de.maxhenkel.voicechat.api.opus.OpusEncoder;
+import de.maxhenkel.voicechat.api.opus.OpusEncoderMode;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -34,7 +43,11 @@ public class TeamVoicechatIntegration implements VoicechatPlugin {
     private final TeamsPlugin plugin;
     private final TeamManager teamManager;
 
+    private static final String INCURSION_MUSIC_CATEGORY = "incursion_music";
+
     private volatile VoicechatServerApi serverApi;
+    private volatile short[] incursionEndPcm;
+    private final Map<UUID, AudioPlayer> activeIncursionPlayers = new ConcurrentHashMap<>();
     // teamKey (lowercase) -> Group
     private final Map<String, Group> teamGroups = new ConcurrentHashMap<>();
     // group UUID -> teamKey (lowercase)
@@ -64,8 +77,109 @@ public class TeamVoicechatIntegration implements VoicechatPlugin {
 
     private void onVoicechatServerStarted(VoicechatServerStartedEvent event) {
         this.serverApi = event.getVoicechat();
+        registerIncursionVolumeCategory();
+        loadIncursionMusicAsync();
         syncAllTeams();
         plugin.getLogger().info("Grupos de voz dos times sincronizados no Simple Voice Chat!");
+    }
+
+    private void registerIncursionVolumeCategory() {
+        if (serverApi == null) return;
+        try {
+            VolumeCategory cat = serverApi.volumeCategoryBuilder()
+                    .setId(INCURSION_MUSIC_CATEGORY)
+                    .setName("Incursão")
+                    .setDescription("Música da Incursão do End")
+                    .build();
+            serverApi.registerVolumeCategory(cat);
+        } catch (Exception e) {
+            plugin.getLogger().warning("[VoiceChat] Nao foi possivel registrar categoria de volume da Incursao: " + e.getMessage());
+        }
+    }
+
+    private void loadIncursionMusicAsync() {
+        VoicechatServerApi api = this.serverApi;
+        if (api == null) return;
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            try {
+                File customFile = new File(plugin.getDataFolder(), "incursion_end.mp3");
+                InputStream in = customFile.exists()
+                        ? new FileInputStream(customFile)
+                        : plugin.getResource("incursion_end.mp3");
+                if (in == null) {
+                    plugin.getLogger().warning("[VoiceChat] Recurso incursion_end.mp3 nao encontrado.");
+                    return;
+                }
+                try (InputStream stream = in) {
+                    Mp3Decoder decoder = api.createMp3Decoder(stream);
+                    if (decoder == null) {
+                        plugin.getLogger().warning("[VoiceChat] Mp3Decoder indisponivel nesta versao do Simple Voice Chat.");
+                        return;
+                    }
+                    short[] decoded = decoder.decode();
+                    if (decoded != null && decoded.length > 0) {
+                        this.incursionEndPcm = decoded;
+                        plugin.getLogger().info("[VoiceChat] Musica da Incursao do End carregada (" + (decoded.length / 48000) + "s)!");
+                    }
+                }
+            } catch (Exception e) {
+                plugin.getLogger().warning("[VoiceChat] Erro ao carregar incursion_end.mp3: " + e.getMessage());
+            }
+        });
+    }
+
+    /**
+     * Toca a musica da Incursao do End UMA vez completa no canal privado (StaticAudioChannel) do jogador.
+     * Retorna true se iniciou com sucesso (ou ja estava tocando).
+     */
+    public boolean playIncursionEndMusicToPlayer(Player player) {
+        if (player == null || !player.isOnline()) {
+            return false;
+        }
+        VoicechatServerApi api = this.serverApi;
+        short[] samples = this.incursionEndPcm;
+        if (api == null || samples == null || samples.length == 0) {
+            return false;
+        }
+        UUID playerId = player.getUniqueId();
+        if (activeIncursionPlayers.containsKey(playerId)) {
+            return true;
+        }
+        VoicechatConnection connection = api.getConnectionOf(playerId);
+        if (connection == null || !connection.isConnected()) {
+            return false;
+        }
+
+        StaticAudioChannel channel = api.createStaticAudioChannel(
+                UUID.randomUUID(),
+                api.fromServerLevel(player.getWorld()),
+                connection
+        );
+        if (channel == null) {
+            return false;
+        }
+        channel.setCategory(INCURSION_MUSIC_CATEGORY);
+        OpusEncoder encoder = api.createEncoder(OpusEncoderMode.AUDIO);
+        AudioPlayer audioPlayer = api.createAudioPlayer(channel, encoder, samples);
+        audioPlayer.setOnStopped(() -> {
+            activeIncursionPlayers.remove(playerId);
+            if (encoder != null && !encoder.isClosed()) {
+                encoder.close();
+            }
+        });
+        activeIncursionPlayers.put(playerId, audioPlayer);
+        audioPlayer.startPlaying();
+        return true;
+    }
+
+    public void stopAllIncursionMusic() {
+        for (AudioPlayer ap : new ArrayList<>(activeIncursionPlayers.values())) {
+            try {
+                ap.stopPlaying();
+            } catch (Exception ignored) {
+            }
+        }
+        activeIncursionPlayers.clear();
     }
 
     /**
