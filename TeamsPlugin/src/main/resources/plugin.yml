@@ -166,7 +166,11 @@ commands:
   incursao:
     description: Inicia ou controla o evento Incursao (Planeta Invertido ou Ilha do End Invertida com Dragao) de 500 blocos no ceu (apenas OP/admin).
     aliases: [incursion, planetainvertido, doomsday]
-    usage: /incursao [end|multiverso|aqui|iniciar|tp|status|parar]
+    usage: /incursao [end|multiverso|aqui|iniciar|tp|musica|status|parar]
+  impacto:
+    description: Derruba a Ilha do End flutuante acima do admin, fundindo-a com o chao e estruturas existentes com destrocos (apenas OP/admin).
+    aliases: [colisao, quedaend]
+    usage: /impacto [status]
 permissions:
   teams.admin:
     description: Permite pegar e gerenciar as molduras de placar do servidor.

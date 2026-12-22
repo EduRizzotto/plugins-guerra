@@ -116,7 +116,11 @@ public class IncursionManager {
 
     private static final int BUILD_CHUNKS_PER_TICK = 6;
     private static final int CLEANUP_CHUNKS_PER_TICK = 10;
+    private static final int IMPACT_CHUNKS_PER_TICK = 5;
     private static final int MAX_INFLIGHT_CHUNKS = 18;
+    private static final int IMPACT_SCAN_RADIUS = 240;
+
+    private record SavedSkyIsland(String worldName, int centerX, int centerZ, int skySurfaceY) {}
 
     public static class RealityPillar {
         final int index;
@@ -194,9 +198,26 @@ public class IncursionManager {
     private final Map<UUID, Long> portalCooldownMs = new HashMap<>();
     // Portais permanentes abertos ao matar o Dragao da Incursao do End (persistem apos reiniciar!)
     private final List<Location> permanentEndPortals = new ArrayList<>();
+    private final List<SavedSkyIsland> savedSkyIslands = new ArrayList<>();
     private final Set<UUID> musicHeardPlayers = new HashSet<>();
     private final File portalStorageFile;
     private BukkitTask permanentPortalTask;
+
+    // Estado do evento /impacto (queda e fusao da Ilha do End no chao)
+    private boolean impacting = false;
+    private World impactWorld;
+    private int impactCenterX;
+    private int impactCenterZ;
+    private int impactSkySurfaceY;
+    private int impactGroundCenterY;
+    private boolean impactHasPortal = false;
+    private long impactNoiseSeed = 4242L;
+    private final Deque<long[]> impactChunkQueue = new ArrayDeque<>();
+    private int inFlightImpactChunks = 0;
+    private int totalImpactChunks = 0;
+    private int processedImpactChunks = 0;
+    private BukkitTask impactTask;
+    private BukkitTask impactCountdownTask;
 
     private int totalDurationSeconds = DEFAULT_DURATION_SECONDS;
     private int remainingSeconds = 0;
@@ -422,6 +443,7 @@ public class IncursionManager {
         if (currentType == IncursionType.END) {
             generateEndSatelliteIslets();
             buildUpsideDownEndStructuresAndDragon();
+            registerSavedSkyIsland(world.getName(), centerX, centerZ, endSurfaceY);
         } else {
             buildGroundPortalPad(surfaceY);
             buildMultiverseCoreArena();
@@ -1630,6 +1652,7 @@ public class IncursionManager {
 
     private void loadPermanentPortals() {
         permanentEndPortals.clear();
+        savedSkyIslands.clear();
         musicHeardPlayers.clear();
         if (!portalStorageFile.exists()) return;
         YamlConfiguration cfg = YamlConfiguration.loadConfiguration(portalStorageFile);
@@ -1647,12 +1670,31 @@ public class IncursionManager {
             } catch (NumberFormatException ignored) {
             }
         }
+        for (String entry : cfg.getStringList("skyIslands")) {
+            String[] parts = entry.split(",");
+            if (parts.length < 4) continue;
+            try {
+                String wName = parts[0];
+                int cx = Integer.parseInt(parts[1]);
+                int cz = Integer.parseInt(parts[2]);
+                int sy = Integer.parseInt(parts[3]);
+                savedSkyIslands.add(new SavedSkyIsland(wName, cx, cz, sy));
+            } catch (NumberFormatException ignored) {
+            }
+        }
         for (String rawUid : cfg.getStringList("musicHeard")) {
             try {
                 musicHeardPlayers.add(UUID.fromString(rawUid));
             } catch (IllegalArgumentException ignored) {
             }
         }
+    }
+
+    private void registerSavedSkyIsland(String worldName, int cx, int cz, int skySurfaceY) {
+        savedSkyIslands.removeIf(s -> s.worldName.equalsIgnoreCase(worldName)
+                && Math.hypot(s.centerX - cx, s.centerZ - cz) < 40.0);
+        savedSkyIslands.add(new SavedSkyIsland(worldName, cx, cz, skySurfaceY));
+        savePermanentPortals();
     }
 
     private void savePermanentPortals() {
@@ -1667,6 +1709,11 @@ public class IncursionManager {
             }
         }
         cfg.set("portals", list);
+        List<String> islandList = new ArrayList<>();
+        for (SavedSkyIsland s : savedSkyIslands) {
+            islandList.add(s.worldName + "," + s.centerX + "," + s.centerZ + "," + s.skySurfaceY);
+        }
+        cfg.set("skyIslands", islandList);
         List<String> heardList = new ArrayList<>(musicHeardPlayers.size());
         for (UUID uid : musicHeardPlayers) {
             heardList.add(uid.toString());
@@ -2108,6 +2155,11 @@ public class IncursionManager {
             if (voicechatIntegration != null) {
                 voicechatIntegration.stopAllIncursionMusic();
             }
+            if (currentType == IncursionType.END && world != null) {
+                savedSkyIslands.removeIf(s -> s.worldName.equalsIgnoreCase(world.getName())
+                        && Math.hypot(s.centerX - centerX, s.centerZ - centerZ) < 40.0);
+                savePermanentPortals();
+            }
             Bukkit.broadcast(Component.text("🌌 [INCURSÃO] Evento encerrado por um administrador. Dissolvendo a estrutura no céu...", NamedTextColor.YELLOW));
         }
 
@@ -2211,6 +2263,16 @@ public class IncursionManager {
             cleanupTask.cancel();
             cleanupTask = null;
         }
+        if (impactCountdownTask != null) {
+            impactCountdownTask.cancel();
+            impactCountdownTask = null;
+        }
+        if (impactTask != null) {
+            impactTask.cancel();
+            impactTask = null;
+        }
+        impacting = false;
+        impactChunkQueue.clear();
         if (bossBar != null) {
             for (Player p : Bukkit.getOnlinePlayers()) {
                 p.hideBossBar(bossBar);
@@ -2440,5 +2502,945 @@ public class IncursionManager {
                 .build());
         meta.setPower(1);
         fw.setFireworkMeta(meta);
+    }
+
+    // =========================================================================
+    // 8. /IMPACTO — QUEDA E FUSAO DA ILHA DO END INVERTIDA NO CHAO + DESTROCOS
+    // =========================================================================
+
+    public boolean isImpacting() {
+        return impacting;
+    }
+
+    public int getImpactPercent() {
+        if (totalImpactChunks <= 0) return 100;
+        return Math.min(100, (int) Math.round((processedImpactChunks * 100.0) / totalImpactChunks));
+    }
+
+    public boolean startEndIslandImpact(Player initiator) {
+        if (initiator == null || !initiator.isOnline()) {
+            return false;
+        }
+        if (impacting) {
+            initiator.sendMessage(Component.text("☄ Um impacto da Ilha do End já está em andamento (" + getImpactPercent() + "%)!", NamedTextColor.YELLOW));
+            return false;
+        }
+        if (cleaningUp) {
+            initiator.sendMessage(Component.text("☄ Aguarde a limpeza da incursão anterior terminar antes de usar /impacto.", NamedTextColor.YELLOW));
+            return false;
+        }
+
+        World w = initiator.getWorld();
+        if (w.getEnvironment() != World.Environment.NORMAL) {
+            initiator.sendMessage(Component.text("☄ O comando /impacto só pode ser usado no Overworld, embaixo da Ilha do End!", NamedTextColor.RED));
+            return false;
+        }
+
+        Location pLoc = initiator.getLocation();
+        SavedSkyIsland target = locateFloatingEndIslandNear(w, pLoc);
+        if (target == null) {
+            initiator.sendMessage(Component.text("☄ Nenhuma Ilha do End flutuante foi encontrada acima de você! Fique no chão embaixo da ilha e use /impacto.", NamedTextColor.RED));
+            return false;
+        }
+
+        // Se a incursao do End encontrada ainda estiver ativa, encerra o combate mantendo a ilha no ceu para colidir agora
+        if (active && currentType == IncursionType.END && world != null
+                && world.equals(w) && Math.hypot(centerX - target.centerX, centerZ - target.centerZ) <= 240.0) {
+            finalizePermanentEndIncursion();
+        }
+
+        this.impacting = true;
+        this.impactWorld = w;
+        this.impactCenterX = target.centerX;
+        this.impactCenterZ = target.centerZ;
+        this.impactSkySurfaceY = target.skySurfaceY;
+        this.impactNoiseSeed = ThreadLocalRandom.current().nextLong();
+
+        // Garante chunk central carregado para detectar portal e altura real do chao
+        if (!w.isChunkLoaded(impactCenterX >> 4, impactCenterZ >> 4)) {
+            w.getChunkAt(impactCenterX >> 4, impactCenterZ >> 4).load();
+        }
+        this.impactGroundCenterY = findRealGroundY(w, impactCenterX, impactCenterZ, Math.max(w.getMinHeight() + 12, impactSkySurfaceY - 42));
+        this.impactHasPortal = detectSkyPortalPresence(w, impactCenterX, impactCenterZ, impactSkySurfaceY);
+
+        // Remove hologramas flutuantes antigos no ceu proximo ao centro da ilha
+        Location skyCenterLoc = new Location(w, impactCenterX + 0.5, impactSkySurfaceY - 6.0, impactCenterZ + 0.5);
+        for (Entity ent : w.getNearbyEntities(skyCenterLoc, 14.0, 14.0, 14.0)) {
+            if (ent instanceof TextDisplay) {
+                ent.remove();
+            }
+        }
+
+        // Anuncio dramatico global + contagem regressiva de 3 segundos antes do impacto!
+        Title warnTitle = Title.title(
+                Component.text("☄ IMPACTO IMINENTE!", NamedTextColor.DARK_PURPLE, TextDecoration.BOLD),
+                Component.text("A Ilha do End está DESABANDO sobre a Terra!", NamedTextColor.RED, TextDecoration.BOLD),
+                Title.Times.times(Duration.ofMillis(200), Duration.ofSeconds(4), Duration.ofMillis(600))
+        );
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            p.showTitle(warnTitle);
+            p.playSound(p.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 1.0f, 0.5f);
+            p.playSound(p.getLocation(), Sound.ENTITY_WITHER_SPAWN, 0.7f, 0.6f);
+        }
+
+        Bukkit.broadcast(Component.empty());
+        Bukkit.broadcast(Component.text("================================================", NamedTextColor.DARK_PURPLE, TextDecoration.BOLD));
+        Bukkit.broadcast(Component.text("         ☄ COLAPSO GRAVITACIONAL DO END! ☄", NamedTextColor.RED, TextDecoration.BOLD));
+        Bukkit.broadcast(Component.text(" • A Ilha do End acima de ", NamedTextColor.GRAY)
+                .append(Component.text("X: " + impactCenterX + ", Z: " + impactCenterZ, NamedTextColor.AQUA, TextDecoration.BOLD))
+                .append(Component.text(" perdeu sustentação e está DESABANDO e se fundindo com o mundo!", NamedTextColor.YELLOW, TextDecoration.BOLD)));
+        Bukkit.broadcast(Component.text("================================================", NamedTextColor.DARK_PURPLE, TextDecoration.BOLD));
+        Bukkit.broadcast(Component.empty());
+
+        // Protecao breve para jogadores na zona do impacto nao sufocarem durante a colisao
+        for (Player p : w.getPlayers()) {
+            double d = Math.hypot(p.getLocation().getX() - impactCenterX, p.getLocation().getZ() - impactCenterZ);
+            if (d <= 140.0) {
+                p.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 15 * 20, 4, false, false, true));
+                p.addPotionEffect(new PotionEffect(PotionEffectType.SLOW_FALLING, 12 * 20, 0, false, false, true));
+            }
+        }
+
+        final int[] sec = {3};
+        this.impactCountdownTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+            if (!impacting || impactWorld == null) {
+                if (impactCountdownTask != null) {
+                    impactCountdownTask.cancel();
+                    impactCountdownTask = null;
+                }
+                return;
+            }
+            if (sec[0] > 0) {
+                ThreadLocalRandom rng = ThreadLocalRandom.current();
+                for (int i = 0; i < 4; i++) {
+                    double angle = rng.nextDouble(0, Math.PI * 2);
+                    double dist = rng.nextDouble(6.0, 65.0);
+                    int lx = impactCenterX + (int) Math.round(Math.cos(angle) * dist);
+                    int lz = impactCenterZ + (int) Math.round(Math.sin(angle) * dist);
+                    int ly = findRealGroundY(impactWorld, lx, lz, Math.max(impactWorld.getMinHeight() + 12, impactSkySurfaceY - 42));
+                    Location strikeLoc = new Location(impactWorld, lx + 0.5, ly + 1.0, lz + 0.5);
+                    impactWorld.strikeLightningEffect(strikeLoc);
+                    impactWorld.spawnParticle(Particle.EXPLOSION_EMITTER, strikeLoc.clone().add(0, 2, 0), 1);
+                }
+                for (Player p : impactWorld.getPlayers()) {
+                    if (Math.hypot(p.getLocation().getX() - impactCenterX, p.getLocation().getZ() - impactCenterZ) <= 220.0) {
+                        p.sendActionBar(Component.text("☄ IMPACTO EM " + sec[0] + "...", NamedTextColor.RED, TextDecoration.BOLD));
+                        p.playSound(p.getLocation(), Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 1.0f, 0.65f);
+                    }
+                }
+                sec[0]--;
+                return;
+            }
+
+            if (impactCountdownTask != null) {
+                impactCountdownTask.cancel();
+                impactCountdownTask = null;
+            }
+            beginProgressiveImpact();
+        }, 0L, 20L);
+
+        return true;
+    }
+
+    private SavedSkyIsland locateFloatingEndIslandNear(World w, Location pLoc) {
+        double px = pLoc.getX();
+        double pz = pLoc.getZ();
+
+        // 1. Ilha salva em incursion_portals.yml (persiste por dias e apos reinicios!)
+        SavedSkyIsland bestSaved = null;
+        double bestDist = 250.0;
+        for (SavedSkyIsland s : savedSkyIslands) {
+            if (!s.worldName.equalsIgnoreCase(w.getName())) continue;
+            double d = Math.hypot(s.centerX - px, s.centerZ - pz);
+            if (d <= bestDist) {
+                bestDist = d;
+                bestSaved = s;
+            }
+        }
+        if (bestSaved != null) {
+            return bestSaved;
+        }
+
+        // 2. Portal permanente no ceu salvo anteriormente (para ilhas geradas antes desta atualizacao!)
+        Location bestPortal = null;
+        double bestPortalDist = 250.0;
+        for (Location portal : permanentEndPortals) {
+            if (portal.getWorld() == null || !portal.getWorld().equals(w)) continue;
+            if (portal.getBlockY() < pLoc.getBlockY() + 18) continue; // Ja esta no chao
+            double d = Math.hypot(portal.getX() - px, portal.getZ() - pz);
+            if (d <= bestPortalDist) {
+                bestPortalDist = d;
+                bestPortal = portal;
+            }
+        }
+        if (bestPortal != null) {
+            return new SavedSkyIsland(w.getName(), bestPortal.getBlockX(), bestPortal.getBlockZ(), bestPortal.getBlockY() + 1);
+        }
+
+        // 3. Incursao do End atualmente ativa
+        if (active && currentType == IncursionType.END && world != null && world.equals(w)) {
+            double d = Math.hypot(centerX - px, centerZ - pz);
+            if (d <= 250.0) {
+                return new SavedSkyIsland(w.getName(), centerX, centerZ, endSurfaceY);
+            }
+        }
+
+        // 4. Scanner ao vivo no ceu acima do jogador (funciona mesmo sem nenhum dado salvo!)
+        return detectSkyEndIslandAbove(w, pLoc);
+    }
+
+    private SavedSkyIsland detectSkyEndIslandAbove(World w, Location pLoc) {
+        int baseX = pLoc.getBlockX();
+        int baseZ = pLoc.getBlockZ();
+        int minScanY = Math.max(pLoc.getBlockY() + 20, 95);
+        int maxScanY = w.getMaxHeight() - 2;
+        if (minScanY >= maxScanY) return null;
+
+        long sumX = 0;
+        long sumZ = 0;
+        long sumMinY = 0;
+        int hits = 0;
+
+        for (int dx = -96; dx <= 96; dx += 4) {
+            for (int dz = -96; dz <= 96; dz += 4) {
+                int wx = baseX + dx;
+                int wz = baseZ + dz;
+                if (!w.isChunkLoaded(wx >> 4, wz >> 4)) continue;
+                for (int y = minScanY; y <= maxScanY; y += 2) {
+                    Material m = w.getBlockAt(wx, y, wz).getType();
+                    if (m == Material.END_STONE || m == Material.END_GATEWAY) {
+                        sumX += wx;
+                        sumZ += wz;
+                        sumMinY += y;
+                        hits++;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (hits < 8) {
+            return null;
+        }
+        int cx = (int) Math.round((double) sumX / hits);
+        int cz = (int) Math.round((double) sumZ / hits);
+        int estSurfaceY = (int) Math.round((double) sumMinY / hits);
+        return new SavedSkyIsland(w.getName(), cx, cz, estSurfaceY);
+    }
+
+    private boolean detectSkyPortalPresence(World w, int cx, int cz, int skySurfaceY) {
+        for (Location portal : permanentEndPortals) {
+            if (portal.getWorld() != null && portal.getWorld().equals(w)
+                    && Math.hypot(portal.getX() - cx, portal.getZ() - cz) <= 25.0
+                    && portal.getBlockY() >= skySurfaceY - 12) {
+                return true;
+            }
+        }
+        for (int dx = -3; dx <= 3; dx++) {
+            for (int dz = -3; dz <= 3; dz++) {
+                for (int dy = -4; dy <= 2; dy++) {
+                    int y = skySurfaceY + dy;
+                    if (y < w.getMinHeight() || y >= w.getMaxHeight()) continue;
+                    if (w.getBlockAt(cx + dx, y, cz + dz).getType() == Material.END_GATEWAY) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private void beginProgressiveImpact() {
+        if (!impacting || impactWorld == null) return;
+
+        // Som principal de colisao colossal
+        for (Player p : impactWorld.getPlayers()) {
+            double d = Math.hypot(p.getLocation().getX() - impactCenterX, p.getLocation().getZ() - impactCenterZ);
+            if (d <= 350.0) {
+                p.playSound(p.getLocation(), Sound.ENTITY_GENERIC_EXPLODE, 1.4f, 0.45f);
+                p.playSound(p.getLocation(), Sound.ENTITY_ENDER_DRAGON_DEATH, 0.7f, 0.55f);
+                p.playSound(p.getLocation(), Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 1.2f, 0.5f);
+            }
+        }
+
+        impactChunkQueue.clear();
+        int minCx = (impactCenterX - IMPACT_SCAN_RADIUS) >> 4;
+        int maxCx = (impactCenterX + IMPACT_SCAN_RADIUS) >> 4;
+        int minCz = (impactCenterZ - IMPACT_SCAN_RADIUS) >> 4;
+        int maxCz = (impactCenterZ + IMPACT_SCAN_RADIUS) >> 4;
+        int centerCx = impactCenterX >> 4;
+        int centerCz = impactCenterZ >> 4;
+
+        List<long[]> chunks = new ArrayList<>();
+        double maxDistSq = (double) (IMPACT_SCAN_RADIUS + 20) * (IMPACT_SCAN_RADIUS + 20);
+        for (int cx = minCx; cx <= maxCx; cx++) {
+            int chunkCenterX = (cx << 4) + 8;
+            int dx = chunkCenterX - impactCenterX;
+            for (int cz = minCz; cz <= maxCz; cz++) {
+                int chunkCenterZ = (cz << 4) + 8;
+                int dz = chunkCenterZ - impactCenterZ;
+                if ((double) dx * dx + (double) dz * dz > maxDistSq) continue;
+                long sortDistSq = (long) (cx - centerCx) * (cx - centerCx) + (long) (cz - centerCz) * (cz - centerCz);
+                chunks.add(new long[]{cx, cz, sortDistSq});
+            }
+        }
+        // Processa em onda de choque do centro para fora!
+        chunks.sort(Comparator.comparingLong(a -> a[2]));
+        impactChunkQueue.addAll(chunks);
+        totalImpactChunks = chunks.size();
+        processedImpactChunks = 0;
+        inFlightImpactChunks = 0;
+
+        World w = this.impactWorld;
+        this.impactTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+            if (!impacting || w == null) {
+                if (impactTask != null) {
+                    impactTask.cancel();
+                    impactTask = null;
+                }
+                return;
+            }
+
+            if (impactChunkQueue.isEmpty()) {
+                if (inFlightImpactChunks <= 0) {
+                    if (impactTask != null) {
+                        impactTask.cancel();
+                        impactTask = null;
+                    }
+                    finishEndIslandImpact();
+                }
+                return;
+            }
+
+            int dispatched = 0;
+            while (dispatched < IMPACT_CHUNKS_PER_TICK
+                    && inFlightImpactChunks < MAX_INFLIGHT_CHUNKS
+                    && !impactChunkQueue.isEmpty()) {
+                long[] next = impactChunkQueue.poll();
+                int cx = (int) next[0];
+                int cz = (int) next[1];
+                inFlightImpactChunks++;
+                dispatched++;
+
+                w.getChunkAtAsync(cx, cz, false).thenAccept(chunk -> {
+                    Bukkit.getScheduler().runTask(plugin, () -> {
+                        inFlightImpactChunks--;
+                        if (!impacting || chunk == null) {
+                            return;
+                        }
+                        processImpactChunkSlice(chunk);
+                        processedImpactChunks++;
+                    });
+                }).exceptionally(ex -> {
+                    Bukkit.getScheduler().runTask(plugin, () -> inFlightImpactChunks--);
+                    return null;
+                });
+            }
+        }, 1L, 1L);
+    }
+
+    private void processImpactChunkSlice(Chunk chunk) {
+        World w = chunk.getWorld();
+        int baseX = chunk.getX() << 4;
+        int baseZ = chunk.getZ() << 4;
+        int maxWorldY = w.getMaxHeight() - 1;
+        int minWorldY = w.getMinHeight() + 2;
+
+        boolean chunkHadImpact = false;
+        int effectX = baseX + 8;
+        int effectY = impactGroundCenterY + 2;
+        int effectZ = baseZ + 8;
+
+        for (int lx = 0; lx < 16; lx++) {
+            int wx = baseX + lx;
+            int dx = wx - impactCenterX;
+            for (int lz = 0; lz < 16; lz++) {
+                int wz = baseZ + lz;
+                int dz = wz - impactCenterZ;
+                double dist = Math.hypot(dx, dz);
+
+                // Faixa vertical onde a Ilha do End / Torres / Fonte / Ilhotas estavam no ceu
+                int skyMinY;
+                if (dist <= 7.0) {
+                    skyMinY = Math.max(minWorldY + 15, impactSkySurfaceY - 8);
+                } else if (dist <= END_TOWER_RING_RADIUS + 12.0) {
+                    skyMinY = Math.max(minWorldY + 15, impactSkySurfaceY - 41);
+                } else {
+                    skyMinY = Math.max(minWorldY + 15, impactSkySurfaceY - 10);
+                }
+
+                // 1. Escaneia e remove a ilha flutuante no ceu nesta coluna
+                boolean hadEndStone = false;
+                boolean hadObsidian = false;
+                boolean hadBedrock = false;
+                boolean hadIronBars = false;
+                int obsidianCount = 0;
+                int endStoneCount = 0;
+
+                for (int y = skyMinY; y <= maxWorldY; y++) {
+                    Block skyBlock = chunk.getBlock(lx, y, lz);
+                    Material m = skyBlock.getType();
+                    if (m.isAir()) continue;
+                    if (!isSkyEndIslandMaterial(m)) continue;
+
+                    if (m == Material.END_STONE) {
+                        hadEndStone = true;
+                        endStoneCount++;
+                    } else if (m == Material.OBSIDIAN) {
+                        hadObsidian = true;
+                        obsidianCount++;
+                    } else if (m == Material.BEDROCK) {
+                        hadBedrock = true;
+                    } else if (m == Material.IRON_BARS) {
+                        hadIronBars = true;
+                    }
+                    skyBlock.setType(Material.AIR, false);
+                }
+
+                // Decide se esta coluna participa da fusao ou da zona de destrocos ao redor
+                boolean inDebrisRing = !hadEndStone && !hadObsidian && !hadBedrock
+                        && dist > (END_MAIN_ISLAND_RADIUS - 6.0) && dist <= (END_MAIN_ISLAND_RADIUS + 34.0);
+
+                if (!hadEndStone && !hadObsidian && !hadBedrock && !inDebrisRing) {
+                    continue;
+                }
+
+                // 2. Encontra a superficie real do chao/estruturas abaixo da ilha
+                int groundY = findColumnGroundY(chunk, lx, lz, skyMinY - 1, minWorldY);
+                if (groundY <= minWorldY + 1) continue;
+
+                chunkHadImpact = true;
+                effectY = groundY + 2;
+
+                // 3. Funde a ilha com o chao e estruturas existentes + espalha destrocos!
+                fuseColumnWithGround(chunk, lx, lz, wx, wz, groundY, dist,
+                        hadEndStone, endStoneCount, hadObsidian, obsidianCount, hadBedrock, hadIronBars, inDebrisRing);
+            }
+        }
+
+        if (chunkHadImpact) {
+            // Efeitos visuais de onda de choque enquanto os chunks desabam
+            if (processedImpactChunks % 3 == 0) {
+                Location fxLoc = new Location(w, effectX + 0.5, effectY + 1.5, effectZ + 0.5);
+                w.spawnParticle(Particle.EXPLOSION_EMITTER, fxLoc, 1);
+                w.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, fxLoc, 10, 4.0, 2.0, 4.0, 0.04);
+                w.spawnParticle(Particle.PORTAL, fxLoc, 18, 4.5, 2.5, 4.5, 0.15);
+                if (processedImpactChunks % 9 == 0) {
+                    w.strikeLightningEffect(fxLoc);
+                }
+            }
+            // Garante que nenhum jogador neste chunk fique preso/sufocando dentro de blocos recem-fundidos
+            liftPlayersSafelyInChunk(chunk);
+        }
+    }
+
+    private void fuseColumnWithGround(
+            Chunk chunk, int lx, int lz, int wx, int wz, int groundY, double dist,
+            boolean hadEndStone, int endStoneCount,
+            boolean hadObsidian, int obsidianCount,
+            boolean hadBedrock, boolean hadIronBars,
+            boolean inDebrisRing) {
+
+        World w = chunk.getWorld();
+        int maxWorldY = w.getMaxHeight() - 2;
+        Block topBlock = chunk.getBlock(lx, groundY, lz);
+        Material groundMat = topBlock.getType();
+
+        double n1 = impactFbm(wx * 0.08, wz * 0.08);
+        double n2 = impactFbm(wx * 0.19 + 31.7, wz * 0.19 - 14.2);
+        double hash = Math.abs(impactHash(wx, wz)); // 0.0 .. 1.0
+
+        // A. CRATERA CENTRAL (dist <= 6.5): moldura de impacto onde a fonte/portal do End aterrissa
+        if (dist <= 6.5) {
+            if (!isProtectedGroundBlock(groundMat)) {
+                int targetY = Math.max(w.getMinHeight() + 5, impactGroundCenterY);
+                if (dist <= 3.6) {
+                    // Limpa levemente acima do centro para o portal/monumento ficar visivel
+                    for (int y = targetY + 1; y <= Math.min(maxWorldY, targetY + 6); y++) {
+                        Block b = chunk.getBlock(lx, y, lz);
+                        if (!isProtectedGroundBlock(b.getType())) {
+                            b.setType(Material.AIR, false);
+                        }
+                    }
+                    safeSetGroundBlock(chunk, lx, targetY - 1, lz, Material.OBSIDIAN);
+                    Material floorMat = (dist <= 2.4) ? Material.BEDROCK : Material.CRYING_OBSIDIAN;
+                    safeSetGroundBlock(chunk, lx, targetY, lz, floorMat);
+                } else {
+                    // Borda elevada/quebrada da cratera central
+                    int rimH = 1 + (int) Math.round((n2 + 1.0) * 1.2);
+                    for (int dy = 0; dy <= rimH; dy++) {
+                        Material m = (dy == rimH && hash > 0.65)
+                                ? Material.CRYING_OBSIDIAN
+                                : (hash > 0.35 ? Material.END_STONE : Material.OBSIDIAN);
+                        safeSetGroundBlock(chunk, lx, groundY + dy, lz, m);
+                    }
+                }
+            }
+            return;
+        }
+
+        // B. TORRES DE OBSIDIANA DESABADAS E QUEBRADAS (onde as 10 torres estavam penduradas!)
+        if (hadObsidian) {
+            // Altura quebrada/irregular do pilar que cravou no chao (5 a 15 blocos)
+            int baseHeight = Math.max(5, Math.min(14, obsidianCount / 2 + 2));
+            int jagged = (int) Math.round(n2 * 3.5);
+            int pillarHeight = Math.max(3, Math.min(16, baseHeight + jagged));
+
+            // Base esmagada ao redor
+            if (isNaturalOverworldTerrain(groundMat) && !isProtectedGroundBlock(groundMat)) {
+                safeSetGroundBlock(chunk, lx, groundY, lz, hash < 0.25 ? Material.MAGMA_BLOCK : Material.OBSIDIAN);
+            }
+            for (int dy = 1; dy <= pillarHeight; dy++) {
+                int y = groundY + dy;
+                if (y >= maxWorldY) break;
+                Material mat;
+                if (dy == pillarHeight && hadIronBars && hash < 0.55) {
+                    mat = Material.IRON_BARS;
+                } else if (dy == pillarHeight && hash < 0.28) {
+                    mat = Material.CRYING_OBSIDIAN;
+                } else if (hash > 0.84) {
+                    mat = Material.CRYING_OBSIDIAN;
+                } else if (hash > 0.72 && dy <= 3) {
+                    mat = Material.BLACKSTONE;
+                } else {
+                    mat = Material.OBSIDIAN;
+                }
+                safeSetGroundBlock(chunk, lx, y, lz, mat);
+            }
+            return;
+        }
+
+        // C. CORPO PRINCIPAL DA ILHA DO END E ILHOTAS SATELITE FUNDIDAS COM O CHAO + ESTRUTURAS!
+        if (hadEndStone || hadBedrock) {
+            boolean isStructure = !isNaturalOverworldTerrain(groundMat);
+
+            if (isStructure) {
+                // ESTRUTURA EXISTENTE (casa, muralha, torre, ponte, etc.):
+                // Mantem a estrutura reconhecivel e meio engolida/fundida com a pedra do End!
+                if (isProtectedGroundBlock(groundMat)) {
+                    return; // Nunca sobrescreve baus, shulkers, fornalhas, camas, etc.
+                }
+                if (n1 > 0.08) {
+                    // Empilha uma placa/laje quebrada de End Stone por cima da estrutura (1..3 blocos)
+                    int capH = (n1 > 0.48) ? 3 : (n1 > 0.26 ? 2 : 1);
+                    for (int dy = 1; dy <= capH; dy++) {
+                        int y = groundY + dy;
+                        if (y >= maxWorldY) break;
+                        Material m = pickCrashedEndMaterial(hash, n2, dy == capH);
+                        safeSetGroundBlock(chunk, lx, y, lz, m);
+                    }
+                } else if (n1 > -0.18 && hash < 0.22) {
+                    // Detalhe sutil de rachadura/destroco encostado na estrutura
+                    safeSetGroundBlock(chunk, lx, groundY + 1, lz,
+                            hash < 0.11 ? Material.END_STONE_BRICK_SLAB : Material.END_STONE);
+                }
+                return;
+            }
+
+            // TERRENO NATURAL (grama, terra, pedra, areia, agua, arvores):
+            // Mistura organicamente o terreno do Overworld com a Ilha do End esmagada!
+            if (groundMat == Material.WATER) {
+                // Ilha afundando/fundindo na agua
+                if (n1 > -0.35) {
+                    for (int dy = -2; dy <= 1; dy++) {
+                        int y = groundY + dy;
+                        if (y <= w.getMinHeight() + 2 || y >= maxWorldY) continue;
+                        Material m = (dy == 1 && n2 < 0.15) ? Material.AIR : pickCrashedEndMaterial(hash, n2, dy >= 0);
+                        if (m != Material.AIR) {
+                            safeSetGroundBlock(chunk, lx, y, lz, m);
+                        }
+                    }
+                }
+                return;
+            }
+
+            // Mistura ~74% End fundido vs ~26% terreno original chamuscado aparecendo entre as fendas
+            if (n1 > -0.34) {
+                // Substitui a camada superficial natural por pedra do End / fissuras
+                Material surfMat = pickCrashedEndMaterial(hash, n2, true);
+                safeSetGroundBlock(chunk, lx, groundY, lz, surfMat);
+                if (groundY - 1 > w.getMinHeight() + 3 && hash < 0.65) {
+                    Block below = chunk.getBlock(lx, groundY - 1, lz);
+                    if (isNaturalOverworldTerrain(below.getType()) && !isProtectedGroundBlock(below.getType())) {
+                        below.setType(hash < 0.18 ? Material.DEEPSLATE : Material.END_STONE, false);
+                    }
+                }
+
+                // Relevo irregular de placas tombadas da ilha (1 a 4 blocos em cristas/bordas)
+                int stackHeight = 0;
+                if (n1 > 0.18) {
+                    stackHeight = 1 + (int) Math.round((n1 - 0.18) * 3.8);
+                    if (endStoneCount >= 4 && n2 > 0.25) {
+                        stackHeight++;
+                    }
+                    stackHeight = Math.min(4, stackHeight);
+                } else if (hash < 0.12) {
+                    stackHeight = 1;
+                }
+
+                for (int dy = 1; dy <= stackHeight; dy++) {
+                    int y = groundY + dy;
+                    if (y >= maxWorldY) break;
+                    Material m = pickCrashedEndMaterial(hash + dy * 0.13, n2, dy == stackHeight);
+                    safeSetGroundBlock(chunk, lx, y, lz, m);
+                }
+
+                // Destrocos no topo: lajes, muros, hastes do End ou brasas raras
+                int topY = groundY + stackHeight + 1;
+                if (topY < maxWorldY && chunk.getBlock(lx, topY, lz).getType().isAir()) {
+                    if (hash > 0.965) {
+                        chunk.getBlock(lx, topY, lz).setType(Material.END_ROD, false);
+                    } else if (hash > 0.915) {
+                        chunk.getBlock(lx, topY, lz).setType(Material.END_STONE_BRICK_SLAB, false);
+                    } else if (hash > 0.895 && stackHeight >= 1) {
+                        chunk.getBlock(lx, topY, lz).setType(Material.END_STONE_BRICK_WALL, false);
+                    } else if (hash < 0.014 && (surfMat == Material.OBSIDIAN || surfMat == Material.END_STONE)
+                            && !hasFlammableBlockNearby(w, wx, topY, wz)) {
+                        chunk.getBlock(lx, topY, lz).setType(Material.FIRE, false);
+                    }
+                }
+            } else {
+                // Fenda onde o chao do Overworld ainda aparece (chamuscado/esfarelado pela colisao!)
+                if (hash < 0.35) {
+                    safeSetGroundBlock(chunk, lx, groundY, lz, Material.COARSE_DIRT);
+                } else if (hash < 0.55) {
+                    safeSetGroundBlock(chunk, lx, groundY, lz, Material.GRAVEL);
+                } else if (hash < 0.68) {
+                    safeSetGroundBlock(chunk, lx, groundY, lz, Material.COBBLESTONE);
+                } else if (hash < 0.74) {
+                    safeSetGroundBlock(chunk, lx, groundY, lz, Material.MAGMA_BLOCK);
+                }
+            }
+            return;
+        }
+
+        // D. ANEL EXTERNO DE DESTROCOS (escombros arremessados ao redor do impacto!)
+        if (inDebrisRing && isNaturalOverworldTerrain(groundMat) && groundMat != Material.WATER) {
+            double edgeProgress = Math.max(0.0, Math.min(1.0, (dist - (END_MAIN_ISLAND_RADIUS - 6.0)) / 40.0));
+            double debrisChance = (1.0 - edgeProgress) * 0.32;
+            if (hash < debrisChance) {
+                if (n2 > 0.30) {
+                    // Pedregulhos / destrocos de End Stone e Obsidiana caidos
+                    int h = (n2 > 0.58) ? 2 : 1;
+                    for (int dy = 1; dy <= h; dy++) {
+                        int y = groundY + dy;
+                        if (y >= maxWorldY) break;
+                        Material m = (hash < debrisChance * 0.30)
+                                ? Material.OBSIDIAN
+                                : (hash < debrisChance * 0.50 ? Material.COBBLED_DEEPSLATE : Material.END_STONE);
+                        safeSetGroundBlock(chunk, lx, y, lz, m);
+                    }
+                } else if (hash < debrisChance * 0.45) {
+                    // Estilhacos de laje/cascalho no chao
+                    safeSetGroundBlock(chunk, lx, groundY, lz,
+                            hash < debrisChance * 0.22 ? Material.COARSE_DIRT : Material.END_STONE);
+                    if (groundY + 1 < maxWorldY && chunk.getBlock(lx, groundY + 1, lz).getType().isAir() && hash < debrisChance * 0.20) {
+                        chunk.getBlock(lx, groundY + 1, lz).setType(
+                                n1 > 0 ? Material.END_STONE_BRICK_SLAB : Material.BLACKSTONE_SLAB, false);
+                    }
+                } else {
+                    safeSetGroundBlock(chunk, lx, groundY, lz,
+                            n1 > 0.2 ? Material.BLACKSTONE : Material.COBBLESTONE);
+                }
+            }
+        }
+    }
+
+    private Material pickCrashedEndMaterial(double hash, double noise, boolean isTop) {
+        double h = hash - Math.floor(hash);
+        if (h < 0.045) return Material.CRYING_OBSIDIAN;
+        if (h < 0.11) return Material.OBSIDIAN;
+        if (h < 0.145 && isTop) return Material.MAGMA_BLOCK;
+        if (h < 0.22) return Material.END_STONE_BRICKS;
+        if (h < 0.27) return Material.PURPUR_BLOCK;
+        if (h < 0.34 && noise < -0.15) return Material.BLACKSTONE;
+        if (h < 0.40 && noise < -0.25) return Material.COBBLED_DEEPSLATE;
+        return Material.END_STONE;
+    }
+
+    private void finishEndIslandImpact() {
+        World w = this.impactWorld;
+        if (w != null) {
+            if (!w.isChunkLoaded(impactCenterX >> 4, impactCenterZ >> 4)) {
+                w.getChunkAt(impactCenterX >> 4, impactCenterZ >> 4).load();
+            }
+
+            // Reconstroi a fonte/portal do End cravada na cratera central no chao!
+            int cy = Math.max(w.getMinHeight() + 6, impactGroundCenterY);
+            for (int dx = -3; dx <= 3; dx++) {
+                for (int dz = -3; dz <= 3; dz++) {
+                    double d = Math.hypot(dx, dz);
+                    if (d > 3.3) continue;
+                    Block base = w.getBlockAt(impactCenterX + dx, cy, impactCenterZ + dz);
+                    if (!isProtectedGroundBlock(base.getType())) {
+                        base.setType(Material.BEDROCK, false);
+                    }
+                    if (d >= 2.2 && d <= 3.2) {
+                        Block rim = w.getBlockAt(impactCenterX + dx, cy + 1, impactCenterZ + dz);
+                        if (!isProtectedGroundBlock(rim.getType())) {
+                            rim.setType(Material.BEDROCK, false);
+                        }
+                    }
+                }
+            }
+            for (int dy = 1; dy <= 3; dy++) {
+                w.getBlockAt(impactCenterX, cy + dy, impactCenterZ).setType(Material.BEDROCK, false);
+            }
+            w.getBlockAt(impactCenterX, cy + 4, impactCenterZ).setType(Material.DRAGON_EGG, false);
+            for (int[] off : new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+                w.getBlockAt(impactCenterX + off[0], cy + 2, impactCenterZ + off[1]).setType(Material.END_ROD, false);
+            }
+
+            if (impactHasPortal) {
+                int portalY = cy + 1;
+                for (int dx = -2; dx <= 2; dx++) {
+                    for (int dz = -2; dz <= 2; dz++) {
+                        double d = Math.hypot(dx, dz);
+                        if (d > 2.3 || (dx == 0 && dz == 0)) continue;
+                        Block b = w.getBlockAt(impactCenterX + dx, portalY, impactCenterZ + dz);
+                        b.setType(Material.END_GATEWAY, false);
+                        if (b.getState() instanceof EndGateway gw) {
+                            gw.setAge(Long.MIN_VALUE);
+                            gw.update(true, false);
+                        }
+                    }
+                }
+
+                // Substitui o portal antigo do ceu pelo portal na cratera do chao!
+                permanentEndPortals.removeIf(loc -> loc.getWorld() != null && loc.getWorld().equals(w)
+                        && Math.hypot(loc.getX() - impactCenterX, loc.getZ() - impactCenterZ) <= 30.0);
+                Location newPortalLoc = new Location(w, impactCenterX + 0.5, portalY, impactCenterZ + 0.5);
+                permanentEndPortals.add(newPortalLoc);
+
+                spawnHologram(new Location(w, impactCenterX + 0.5, cy + 6.0, impactCenterZ + 0.5),
+                        Component.text("🌌 PORTAL PARA O THE END (CRATERA)", NamedTextColor.LIGHT_PURPLE, TextDecoration.BOLD)
+                                .append(Component.newline())
+                                .append(Component.text("Entre no portal da cratera para viajar ao The End!", NamedTextColor.GREEN, TextDecoration.BOLD)));
+            }
+
+            // Remove esta ilha da lista de ilhas flutuantes no ceu
+            savedSkyIslands.removeIf(s -> s.worldName.equalsIgnoreCase(w.getName())
+                    && Math.hypot(s.centerX - impactCenterX, s.centerZ - impactCenterZ) <= 45.0);
+            savePermanentPortals();
+
+            Location craterLoc = new Location(w, impactCenterX + 0.5, cy + 2.0, impactCenterZ + 0.5);
+            w.strikeLightningEffect(craterLoc);
+            w.spawnParticle(Particle.EXPLOSION_EMITTER, craterLoc, 3, 4.0, 2.0, 4.0, 0.0);
+            XaeroWaypointUtil.broadcastWaypoint("Cratera-End", "CE", craterLoc, XaeroWaypointUtil.COLOR_DARK_RED);
+
+            Bukkit.broadcast(Component.empty());
+            Bukkit.broadcast(Component.text("☄ [IMPACTO] ", NamedTextColor.DARK_PURPLE, TextDecoration.BOLD)
+                    .append(Component.text("A Ilha do End colidiu e se fundiu permanentemente com o chão em ", NamedTextColor.YELLOW, TextDecoration.BOLD))
+                    .append(Component.text("X: " + impactCenterX + ", Y: " + cy + ", Z: " + impactCenterZ, NamedTextColor.AQUA, TextDecoration.BOLD))
+                    .append(Component.text(impactHasPortal ? " (Portal do End movido para a cratera!)" : "!", NamedTextColor.LIGHT_PURPLE)));
+            Bukkit.broadcast(Component.empty());
+        }
+
+        this.impacting = false;
+        this.impactWorld = null;
+        this.impactChunkQueue.clear();
+    }
+
+    private int findRealGroundY(World w, int x, int z, int startY) {
+        int minY = w.getMinHeight() + 2;
+        int clampedStart = Math.min(w.getMaxHeight() - 2, startY);
+        for (int y = clampedStart; y >= minY; y--) {
+            Material m = w.getBlockAt(x, y, z).getType();
+            if (!m.isAir() && !isPassableFoliage(m)) {
+                return y;
+            }
+        }
+        return minY;
+    }
+
+    private int findColumnGroundY(Chunk chunk, int lx, int lz, int startY, int minY) {
+        int clampedStart = Math.min(chunk.getWorld().getMaxHeight() - 2, startY);
+        for (int y = clampedStart; y >= minY; y--) {
+            Material m = chunk.getBlock(lx, y, lz).getType();
+            if (!m.isAir() && !isPassableFoliage(m)) {
+                return y;
+            }
+        }
+        return minY;
+    }
+
+    private boolean isSkyEndIslandMaterial(Material m) {
+        return m == Material.END_STONE
+                || m == Material.OBSIDIAN
+                || m == Material.BEDROCK
+                || m == Material.END_GATEWAY
+                || m == Material.END_ROD
+                || m == Material.IRON_BARS
+                || m == Material.DRAGON_EGG
+                || m == Material.SNOW
+                || m == Material.ICE
+                || m == Material.CRYING_OBSIDIAN
+                || m == Material.END_STONE_BRICKS
+                || m == Material.PURPUR_BLOCK;
+    }
+
+    private boolean isPassableFoliage(Material m) {
+        String n = m.name();
+        return m == Material.SNOW
+                || m == Material.SHORT_GRASS
+                || m == Material.TALL_GRASS
+                || m == Material.FERN
+                || m == Material.LARGE_FERN
+                || m == Material.DEAD_BUSH
+                || m == Material.VINE
+                || m == Material.SEAGRASS
+                || m == Material.TALL_SEAGRASS
+                || m == Material.KELP
+                || m == Material.KELP_PLANT
+                || n.endsWith("_FLOWER")
+                || n.contains("POPPY")
+                || n.contains("DANDELION")
+                || n.contains("TULIP")
+                || n.contains("ORCHID")
+                || n.contains("SAPLING")
+                || n.contains("MUSHROOM");
+    }
+
+    private boolean isNaturalOverworldTerrain(Material m) {
+        if (m == null || m.isAir()) return true;
+        String n = m.name();
+        return m == Material.GRASS_BLOCK
+                || m == Material.DIRT
+                || m == Material.COARSE_DIRT
+                || m == Material.PODZOL
+                || m == Material.ROOTED_DIRT
+                || m == Material.MYCELIUM
+                || m == Material.MUD
+                || m == Material.CLAY
+                || m == Material.SAND
+                || m == Material.RED_SAND
+                || m == Material.SANDSTONE
+                || m == Material.RED_SANDSTONE
+                || m == Material.GRAVEL
+                || m == Material.STONE
+                || m == Material.DEEPSLATE
+                || m == Material.ANDESITE
+                || m == Material.DIORITE
+                || m == Material.GRANITE
+                || m == Material.TUFF
+                || m == Material.CALCITE
+                || m == Material.TERRACOTTA
+                || m == Material.SNOW_BLOCK
+                || m == Material.POWDER_SNOW
+                || m == Material.ICE
+                || m == Material.PACKED_ICE
+                || m == Material.BLUE_ICE
+                || m == Material.WATER
+                || m == Material.MOSS_BLOCK
+                || m == Material.MOSS_CARPET
+                || m == Material.DRIPSTONE_BLOCK
+                || n.endsWith("_LEAVES")
+                || n.endsWith("_LOG")
+                || n.endsWith("_ORE")
+                || isPassableFoliage(m);
+    }
+
+    private boolean isProtectedGroundBlock(Material m) {
+        if (m == null || m.isAir()) return false;
+        String n = m.name();
+        return m == Material.CHEST
+                || m == Material.TRAPPED_CHEST
+                || m == Material.BARREL
+                || m == Material.ENDER_CHEST
+                || m == Material.FURNACE
+                || m == Material.BLAST_FURNACE
+                || m == Material.SMOKER
+                || m == Material.HOPPER
+                || m == Material.DISPENSER
+                || m == Material.DROPPER
+                || m == Material.BREWING_STAND
+                || m == Material.ENCHANTING_TABLE
+                || m == Material.BEACON
+                || m == Material.SPAWNER
+                || m == Material.CRAFTING_TABLE
+                || m == Material.LECTERN
+                || m == Material.DECORATED_POT
+                || m == Material.RESPAWN_ANCHOR
+                || m == Material.LODESTONE
+                || m == Material.JUKEBOX
+                || m == Material.END_GATEWAY
+                || m == Material.END_PORTAL
+                || m == Material.NETHER_PORTAL
+                || n.contains("SHULKER_BOX")
+                || n.endsWith("_BED")
+                || n.endsWith("_ANVIL")
+                || n.endsWith("_SIGN");
+    }
+
+    private void safeSetGroundBlock(Chunk chunk, int lx, int y, int lz, Material mat) {
+        World w = chunk.getWorld();
+        if (y <= w.getMinHeight() + 1 || y >= w.getMaxHeight() - 1) return;
+        Block b = chunk.getBlock(lx, y, lz);
+        if (isProtectedGroundBlock(b.getType())) return;
+        b.setType(mat, false);
+    }
+
+    private boolean hasFlammableBlockNearby(World w, int wx, int wy, int wz) {
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    Material m = w.getBlockAt(wx + dx, wy + dy, wz + dz).getType();
+                    if (m.isFlammable() || m.isBurnable()) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private void liftPlayersSafelyInChunk(Chunk chunk) {
+        World w = chunk.getWorld();
+        int minX = chunk.getX() << 4;
+        int minZ = chunk.getZ() << 4;
+        int maxX = minX + 15;
+        int maxZ = minZ + 15;
+        for (Player p : w.getPlayers()) {
+            Location loc = p.getLocation();
+            int px = loc.getBlockX();
+            int pz = loc.getBlockZ();
+            if (px < minX || px > maxX || pz < minZ || pz > maxZ) continue;
+            Block feet = loc.getBlock();
+            Block head = feet.getRelative(0, 1, 0);
+            if (feet.getType().isSolid() || head.getType().isSolid()) {
+                int safeY = Math.max(loc.getBlockY() + 1, w.getHighestBlockYAt(px, pz) + 1);
+                Location safe = new Location(w, loc.getX(), safeY, loc.getZ(), loc.getYaw(), loc.getPitch());
+                p.teleport(safe);
+            }
+        }
+    }
+
+    private double impactFbm(double x, double z) {
+        return impactValueNoise(x, z) * 0.65 + impactValueNoise(x * 2.13 + 17.1, z * 2.13 - 9.4) * 0.35;
+    }
+
+    private double impactValueNoise(double x, double z) {
+        int xi = (int) Math.floor(x);
+        int zi = (int) Math.floor(z);
+        double xf = x - xi;
+        double zf = z - zi;
+        double u = xf * xf * (3.0 - 2.0 * xf);
+        double v = zf * zf * (3.0 - 2.0 * zf);
+
+        double aa = impactHash(xi, zi) * 2.0 - 1.0;
+        double ba = impactHash(xi + 1, zi) * 2.0 - 1.0;
+        double ab = impactHash(xi, zi + 1) * 2.0 - 1.0;
+        double bb = impactHash(xi + 1, zi + 1) * 2.0 - 1.0;
+
+        double x1 = aa + u * (ba - aa);
+        double x2 = ab + u * (bb - ab);
+        return x1 + v * (x2 - x1);
+    }
+
+    private double impactHash(int x, int z) {
+        long h = impactNoiseSeed ^ (x * 374761393L) ^ (z * 668265263L);
+        h = (h ^ (h >>> 13)) * 1274126177L;
+        h = h ^ (h >>> 16);
+        return (h & 0xFFFFL) / 65535.0;
     }
 }

@@ -58,6 +58,7 @@ import com.eduardo.teams.doom.DoomCommand;
 import com.eduardo.teams.doom.DoomListener;
 import com.eduardo.teams.doom.DoomManager;
 import com.eduardo.teams.easteregg.DoomWatcherManager;
+import com.eduardo.teams.incursion.ImpactCommand;
 import com.eduardo.teams.incursion.IncursionCommand;
 import com.eduardo.teams.incursion.IncursionListener;
 import com.eduardo.teams.incursion.IncursionManager;
@@ -603,6 +604,13 @@ public final class TeamsPlugin extends JavaPlugin {
         if (incursaoCmd != null) {
             incursaoCmd.setExecutor(incursionCommand);
             incursaoCmd.setTabCompleter(incursionCommand);
+        }
+
+        ImpactCommand impactCommand = new ImpactCommand(this.incursionManager);
+        PluginCommand impactoCmd = getCommand("impacto");
+        if (impactoCmd != null) {
+            impactoCmd.setExecutor(impactCommand);
+            impactoCmd.setTabCompleter(impactCommand);
         }
 
         PluginCommand silenciosoCmd = getCommand("silencioso");
