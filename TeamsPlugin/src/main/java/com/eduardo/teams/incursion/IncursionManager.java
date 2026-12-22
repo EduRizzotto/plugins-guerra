@@ -2592,16 +2592,16 @@ public class IncursionManager {
         Bukkit.broadcast(Component.text("================================================", NamedTextColor.DARK_PURPLE, TextDecoration.BOLD));
         Bukkit.broadcast(Component.empty());
 
-        // Protecao breve para jogadores na zona do impacto nao sufocarem durante a colisao
+        // Protecao para jogadores na zona do impacto nao sufocarem durante a contagem e a colisao
         for (Player p : w.getPlayers()) {
             double d = Math.hypot(p.getLocation().getX() - impactCenterX, p.getLocation().getZ() - impactCenterZ);
             if (d <= 140.0) {
-                p.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 15 * 20, 4, false, false, true));
-                p.addPotionEffect(new PotionEffect(PotionEffectType.SLOW_FALLING, 12 * 20, 0, false, false, true));
+                p.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 32 * 20, 4, false, false, true));
+                p.addPotionEffect(new PotionEffect(PotionEffectType.SLOW_FALLING, 28 * 20, 0, false, false, true));
             }
         }
 
-        final int[] sec = {3};
+        final int[] sec = {20};
         this.impactCountdownTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
             if (!impacting || impactWorld == null) {
                 if (impactCountdownTask != null) {
@@ -2611,21 +2611,51 @@ public class IncursionManager {
                 return;
             }
             if (sec[0] > 0) {
+                int remaining = sec[0];
                 ThreadLocalRandom rng = ThreadLocalRandom.current();
-                for (int i = 0; i < 4; i++) {
+
+                // Quantidade de raios e explosoes aumenta conforme o impacto se aproxima
+                int lightningCount = remaining <= 5 ? 8 : (remaining <= 10 ? 6 : 4);
+                for (int i = 0; i < lightningCount; i++) {
                     double angle = rng.nextDouble(0, Math.PI * 2);
-                    double dist = rng.nextDouble(6.0, 65.0);
+                    double dist = rng.nextDouble(6.0, 80.0);
                     int lx = impactCenterX + (int) Math.round(Math.cos(angle) * dist);
                     int lz = impactCenterZ + (int) Math.round(Math.sin(angle) * dist);
                     int ly = findRealGroundY(impactWorld, lx, lz, Math.max(impactWorld.getMinHeight() + 12, impactSkySurfaceY - 42));
                     Location strikeLoc = new Location(impactWorld, lx + 0.5, ly + 1.0, lz + 0.5);
                     impactWorld.strikeLightningEffect(strikeLoc);
                     impactWorld.spawnParticle(Particle.EXPLOSION_EMITTER, strikeLoc.clone().add(0, 2, 0), 1);
+                    impactWorld.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, strikeLoc.clone().add(0, 1.5, 0), 8, 2.5, 1.5, 2.5, 0.03);
                 }
+
+                if (remaining == 15 || remaining == 10 || remaining == 5) {
+                    Bukkit.broadcast(Component.text("☄ [IMPACTO] ", NamedTextColor.DARK_PURPLE, TextDecoration.BOLD)
+                            .append(Component.text("A Ilha do End colide com o chão em " + remaining + " segundos!", NamedTextColor.RED, TextDecoration.BOLD)));
+                }
+
+                float thunderPitch = 0.50f + (remaining / 20.0f) * 0.25f;
                 for (Player p : impactWorld.getPlayers()) {
-                    if (Math.hypot(p.getLocation().getX() - impactCenterX, p.getLocation().getZ() - impactCenterZ) <= 220.0) {
-                        p.sendActionBar(Component.text("☄ IMPACTO EM " + sec[0] + "...", NamedTextColor.RED, TextDecoration.BOLD));
-                        p.playSound(p.getLocation(), Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 1.0f, 0.65f);
+                    if (Math.hypot(p.getLocation().getX() - impactCenterX, p.getLocation().getZ() - impactCenterZ) <= 260.0) {
+                        NamedTextColor color = remaining <= 5 ? NamedTextColor.DARK_RED : (remaining <= 10 ? NamedTextColor.RED : NamedTextColor.GOLD);
+                        p.sendActionBar(Component.text("☄ IMPACTO EM " + remaining + "s...", color, TextDecoration.BOLD));
+                        p.playSound(p.getLocation(), Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 1.15f, thunderPitch);
+
+                        if (remaining == 20 || remaining == 15 || remaining == 10 || remaining == 5 || remaining == 3 || remaining == 1) {
+                            p.playSound(p.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 0.95f, 0.55f);
+                        }
+                        if (remaining % 4 == 0 || remaining <= 5) {
+                            p.playSound(p.getLocation(), Sound.ENTITY_WARDEN_HEARTBEAT, 1.0f, remaining <= 5 ? 1.2f : 0.85f);
+                        }
+                        if (remaining == 12 || remaining == 7 || remaining == 2) {
+                            p.playSound(p.getLocation(), Sound.ENTITY_WITHER_AMBIENT, 0.7f, 0.6f);
+                        }
+                        if (remaining <= 10) {
+                            float explodeVol = remaining <= 5 ? 0.9f : 0.55f;
+                            p.playSound(p.getLocation(), Sound.ENTITY_GENERIC_EXPLODE, explodeVol, 0.5f + rng.nextFloat() * 0.25f);
+                        }
+                        if (remaining <= 5) {
+                            p.playSound(p.getLocation(), Sound.BLOCK_RESPAWN_ANCHOR_DEPLETE, 0.9f, 0.55f);
+                        }
                     }
                 }
                 sec[0]--;
