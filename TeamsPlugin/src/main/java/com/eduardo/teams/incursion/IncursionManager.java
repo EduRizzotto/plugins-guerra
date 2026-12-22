@@ -441,8 +441,7 @@ public class IncursionManager {
         }
 
         if (compassManager != null) {
-            String label = currentType == IncursionType.END ? "Ilha do End Invertida" : "Portal da Incursão";
-            compassManager.giveOrUpdateAllPlayers(CompassEventType.INCURSION, groundPortalCenter, label);
+            compassManager.giveOrUpdateAllPlayers(CompassEventType.INCURSION, groundPortalCenter, getCompassLabel());
         }
         String wpName = currentType == IncursionType.END ? "Incursao-End" : "Incursao-Multiverso";
         XaeroWaypointUtil.broadcastWaypoint(wpName, "IN", groundPortalCenter, XaeroWaypointUtil.COLOR_DARK_RED);
@@ -1544,6 +1543,26 @@ public class IncursionManager {
         }
     }
 
+    private String getCompassLabel() {
+        return currentType == IncursionType.END ? "Ilha do End Invertida" : "Planeta Invertido";
+    }
+
+    public String testEndMusic(Player player) {
+        if (voicechatIntegration == null) {
+            return "🌌 Simple Voice Chat não está integrado neste servidor.";
+        }
+        if (!voicechatIntegration.isIncursionMusicReady()) {
+            return "🌌 A música da Incursão do End ainda está carregando ou não foi encontrada.";
+        }
+        if (!voicechatIntegration.isPlayerConnectedToVoicechat(player.getUniqueId())) {
+            return "🌌 Você precisa estar conectado ao Simple Voice Chat (mod no cliente) para ouvir a música!";
+        }
+        boolean ok = voicechatIntegration.playIncursionEndMusicToPlayer(player);
+        return ok
+                ? "🎵 Tocando a música da Incursão do End no seu canal do Simple Voice Chat!"
+                : "🌌 Não foi possível iniciar o áudio no seu canal do Simple Voice Chat.";
+    }
+
     private void tryTriggerEndMusicOnce(Player player) {
         if (player == null || !player.isOnline() || voicechatIntegration == null) {
             return;
@@ -1820,6 +1839,10 @@ public class IncursionManager {
             world.setTime(16000L);
         }
 
+        if (compassManager != null && groundPortalCenter != null && (tickCounter % 5 == 0)) {
+            compassManager.giveOrUpdateAllPlayers(CompassEventType.INCURSION, groundPortalCenter, getCompassLabel());
+        }
+
         if (currentType == IncursionType.MULTIVERSO && groundPortalCenter != null && arenaCenter != null) {
             for (Player p : world.getPlayers()) {
                 checkPortalEntry(p);
@@ -2082,6 +2105,9 @@ public class IncursionManager {
         arenaPlacedBlocks.clear();
 
         if (cancelledByAdmin) {
+            if (voicechatIntegration != null) {
+                voicechatIntegration.stopAllIncursionMusic();
+            }
             Bukkit.broadcast(Component.text("🌌 [INCURSÃO] Evento encerrado por um administrador. Dissolvendo a estrutura no céu...", NamedTextColor.YELLOW));
         }
 
@@ -2255,10 +2281,20 @@ public class IncursionManager {
         if (active && bossBar != null) {
             player.showBossBar(bossBar);
             if (compassManager != null && groundPortalCenter != null) {
-                String label = currentType == IncursionType.END ? "Portal da Incursão (End Invertido)" : "Portal da Incursão";
-                compassManager.giveOrUpdatePlayerCompass(player, CompassEventType.INCURSION, groundPortalCenter, label);
+                compassManager.giveOrUpdatePlayerCompass(player, CompassEventType.INCURSION, groundPortalCenter, getCompassLabel());
             }
         }
+    }
+
+    public void handlePlayerRespawn(Player player) {
+        if (!active || player == null || compassManager == null || groundPortalCenter == null) {
+            return;
+        }
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (active && player.isOnline() && compassManager != null && groundPortalCenter != null) {
+                compassManager.giveOrUpdatePlayerCompass(player, CompassEventType.INCURSION, groundPortalCenter, getCompassLabel());
+            }
+        }, 2L);
     }
 
     // =========================================================================

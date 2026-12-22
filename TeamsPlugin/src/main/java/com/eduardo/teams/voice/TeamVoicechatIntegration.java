@@ -16,6 +16,7 @@ import de.maxhenkel.voicechat.api.events.EventRegistration;
 import de.maxhenkel.voicechat.api.events.JoinGroupEvent;
 import de.maxhenkel.voicechat.api.events.VoicechatServerStartedEvent;
 import de.maxhenkel.voicechat.api.mp3.Mp3Decoder;
+import de.maxhenkel.voicechat.api.opus.OpusDecoder;
 import de.maxhenkel.voicechat.api.opus.OpusEncoder;
 import de.maxhenkel.voicechat.api.opus.OpusEncoderMode;
 import net.kyori.adventure.text.Component;
@@ -23,9 +24,18 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioInputStream;
+import javax.sound.sampled.AudioSystem;
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -102,30 +112,144 @@ public class TeamVoicechatIntegration implements VoicechatPlugin {
         if (api == null) return;
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
             try {
-                File customFile = new File(plugin.getDataFolder(), "incursion_end.mp3");
-                InputStream in = customFile.exists()
-                        ? new FileInputStream(customFile)
+                // 1. Custom WAV em plugins/TeamsPlugin/incursion_end.wav
+                File customWav = new File(plugin.getDataFolder(), "incursion_end.wav");
+                if (customWav.exists()) {
+                    try (InputStream stream = new BufferedInputStream(new FileInputStream(customWav))) {
+                        short[] decoded = decodeWavStream(stream);
+                        if (decoded != null && decoded.length > 0) {
+                            this.incursionEndPcm = decoded;
+                            plugin.getLogger().info("[VoiceChat] Musica customizada (WAV) da Incursao do End carregada (" + (decoded.length / 48000) + "s)!");
+                            return;
+                        }
+                    }
+                }
+
+                // 2. Opus pre-codificado (custom em plugins/TeamsPlugin/incursion_end.opus ou embutido no JAR)
+                File customOpus = new File(plugin.getDataFolder(), "incursion_end.opus");
+                InputStream opusIn = customOpus.exists()
+                        ? new FileInputStream(customOpus)
+                        : plugin.getResource("incursion_end.opus");
+                if (opusIn != null) {
+                    try (InputStream stream = new BufferedInputStream(opusIn)) {
+                        short[] decoded = decodeVco1OpusStream(api, stream);
+                        if (decoded != null && decoded.length > 0) {
+                            this.incursionEndPcm = decoded;
+                            plugin.getLogger().info("[VoiceChat] Musica da Incursao do End (Opus) carregada (" + (decoded.length / 48000) + "s)!");
+                            return;
+                        }
+                    }
+                }
+
+                // 3. Fallback MP3 (caso uma versao futura do Simple Voice Chat forneca Mp3Decoder)
+                File customMp3 = new File(plugin.getDataFolder(), "incursion_end.mp3");
+                InputStream mp3In = customMp3.exists()
+                        ? new FileInputStream(customMp3)
                         : plugin.getResource("incursion_end.mp3");
-                if (in == null) {
-                    plugin.getLogger().warning("[VoiceChat] Recurso incursion_end.mp3 nao encontrado.");
-                    return;
-                }
-                try (InputStream stream = in) {
-                    Mp3Decoder decoder = api.createMp3Decoder(stream);
-                    if (decoder == null) {
-                        plugin.getLogger().warning("[VoiceChat] Mp3Decoder indisponivel nesta versao do Simple Voice Chat.");
-                        return;
-                    }
-                    short[] decoded = decoder.decode();
-                    if (decoded != null && decoded.length > 0) {
-                        this.incursionEndPcm = decoded;
-                        plugin.getLogger().info("[VoiceChat] Musica da Incursao do End carregada (" + (decoded.length / 48000) + "s)!");
+                if (mp3In != null) {
+                    try (InputStream stream = mp3In) {
+                        Mp3Decoder decoder = api.createMp3Decoder(stream);
+                        if (decoder != null) {
+                            short[] decoded = decoder.decode();
+                            if (decoded != null && decoded.length > 0) {
+                                this.incursionEndPcm = decoded;
+                                plugin.getLogger().info("[VoiceChat] Musica da Incursao do End (MP3) carregada (" + (decoded.length / 48000) + "s)!");
+                                return;
+                            }
+                        }
                     }
                 }
+
+                plugin.getLogger().warning("[VoiceChat] Nenhuma fonte de audio valida encontrada para a Incursao do End.");
             } catch (Exception e) {
-                plugin.getLogger().warning("[VoiceChat] Erro ao carregar incursion_end.mp3: " + e.getMessage());
+                plugin.getLogger().warning("[VoiceChat] Erro ao carregar musica da Incursao do End: " + e.getMessage());
             }
         });
+    }
+
+    private short[] decodeVco1OpusStream(VoicechatServerApi api, InputStream rawStream) throws Exception {
+        DataInputStream in = new DataInputStream(rawStream);
+        byte[] magic = new byte[4];
+        in.readFully(magic);
+        if (!"VCO1".equals(new String(magic, StandardCharsets.US_ASCII))) {
+            throw new IllegalArgumentException("Cabecalho invalido em incursion_end.opus");
+        }
+        int frameCount = in.readInt();
+        if (frameCount <= 0 || frameCount > 500_000) {
+            throw new IllegalArgumentException("Numero de frames invalido: " + frameCount);
+        }
+
+        OpusDecoder decoder = api.createDecoder();
+        if (decoder == null) {
+            throw new IllegalStateException("OpusDecoder indisponivel no Simple Voice Chat");
+        }
+        try {
+            short[] result = new short[frameCount * 960];
+            int cursor = 0;
+            for (int i = 0; i < frameCount; i++) {
+                int len = in.readUnsignedShort();
+                byte[] pkt = new byte[len];
+                in.readFully(pkt);
+                short[] frame = decoder.decode(pkt);
+                if (frame != null && frame.length > 0) {
+                    if (cursor + frame.length > result.length) {
+                        short[] expanded = new short[Math.max(result.length * 2, cursor + frame.length)];
+                        System.arraycopy(result, 0, expanded, 0, cursor);
+                        result = expanded;
+                    }
+                    System.arraycopy(frame, 0, result, cursor, frame.length);
+                    cursor += frame.length;
+                }
+            }
+            if (cursor == result.length) {
+                return result;
+            }
+            short[] trimmed = new short[cursor];
+            System.arraycopy(result, 0, trimmed, 0, cursor);
+            return trimmed;
+        } finally {
+            if (!decoder.isClosed()) {
+                decoder.close();
+            }
+        }
+    }
+
+    private short[] decodeWavStream(InputStream rawStream) throws Exception {
+        try (AudioInputStream source = AudioSystem.getAudioInputStream(rawStream)) {
+            AudioFormat targetFormat = new AudioFormat(
+                    AudioFormat.Encoding.PCM_SIGNED,
+                    48000.0f,
+                    16,
+                    1,
+                    2,
+                    48000.0f,
+                    false
+            );
+            try (AudioInputStream pcmStream = AudioSystem.getAudioInputStream(targetFormat, source)) {
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int read;
+                while ((read = pcmStream.read(buf)) != -1) {
+                    baos.write(buf, 0, read);
+                }
+                byte[] bytes = baos.toByteArray();
+                short[] samples = new short[bytes.length / 2];
+                ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples);
+                return samples;
+            }
+        }
+    }
+
+    public boolean isIncursionMusicReady() {
+        short[] samples = this.incursionEndPcm;
+        return this.serverApi != null && samples != null && samples.length > 0;
+    }
+
+    public boolean isPlayerConnectedToVoicechat(UUID playerId) {
+        VoicechatServerApi api = this.serverApi;
+        if (api == null || playerId == null) return false;
+        VoicechatConnection conn = api.getConnectionOf(playerId);
+        return conn != null && conn.isConnected();
     }
 
     /**

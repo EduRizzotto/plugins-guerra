@@ -49,7 +49,7 @@ public class EventCompassManager {
         BANK_HEIST("bank_heist", "🧭 Bússola: Roubo ao Banco", NamedTextColor.GOLD),
         SPIDER_NEST("spider_nest", "🧭 Bússola: Ninho da Aranha Rainha", NamedTextColor.DARK_PURPLE),
         SKY_HUNT("sky_hunt", "🧭 Bússola: Caça aos Alvos Aéreos", NamedTextColor.YELLOW),
-        INCURSION("incursion", "🧭 Bússola: Incursão do Multiverso", NamedTextColor.LIGHT_PURPLE),
+        INCURSION("incursion", "🧭 Bússola: Incursão", NamedTextColor.LIGHT_PURPLE),
         BATTLE_ROYALE("battle_royale", "🧭 Bússola: Zona Segura (Battle Royale)", NamedTextColor.RED);
 
         private final String id;

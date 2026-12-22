@@ -102,6 +102,14 @@ public class IncursionCommand implements CommandExecutor, TabCompleter {
                 p.sendMessage(Component.text("🌌 Teleportado para a Arena da Incursão!", NamedTextColor.LIGHT_PURPLE));
             }
             case "status", "info" -> sendStatus(sender);
+            case "musica", "music" -> {
+                if (!(sender instanceof Player p)) {
+                    sender.sendMessage(Component.text("Apenas jogadores podem testar a música da Incursão.", NamedTextColor.RED));
+                    return true;
+                }
+                String result = incursionManager.testEndMusic(p);
+                p.sendMessage(Component.text(result, NamedTextColor.LIGHT_PURPLE));
+            }
             case "parar", "stop", "cancelar" -> {
                 if (!incursionManager.isActive()) {
                     sender.sendMessage(Component.text("🌌 Nenhuma Incursão ativa no momento.", NamedTextColor.RED));
@@ -109,7 +117,7 @@ public class IncursionCommand implements CommandExecutor, TabCompleter {
                 }
                 incursionManager.stopEvent(true);
             }
-            default -> sender.sendMessage(Component.text("🌌 Uso: /incursao [end|multiverso|aqui|iniciar|tp|status|parar]", NamedTextColor.LIGHT_PURPLE));
+            default -> sender.sendMessage(Component.text("🌌 Uso: /incursao [end|multiverso|aqui|iniciar|tp|musica|status|parar]", NamedTextColor.LIGHT_PURPLE));
         }
         return true;
     }
@@ -157,7 +165,7 @@ public class IncursionCommand implements CommandExecutor, TabCompleter {
         }
         if (args.length == 1) {
             String prefix = args[0].toLowerCase(Locale.ROOT);
-            List<String> opts = List.of("end", "multiverso", "aqui", "iniciar", "tp", "status", "parar");
+            List<String> opts = List.of("end", "multiverso", "aqui", "iniciar", "tp", "musica", "status", "parar");
             List<String> matches = new ArrayList<>();
             for (String o : opts) {
                 if (o.startsWith(prefix)) matches.add(o);
