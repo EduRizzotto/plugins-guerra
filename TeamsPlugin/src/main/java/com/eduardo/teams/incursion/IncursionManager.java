@@ -2905,14 +2905,17 @@ public class IncursionManager {
                     continue;
                 }
 
-                // 2. Encontra a superficie real do chao/estruturas abaixo da ilha
+                // 2. Encontra a superficie real do chao/estruturas abaixo da ilha (ignorando folhas de arvores!)
                 int groundY = findColumnGroundY(chunk, lx, lz, skyMinY - 1, minWorldY);
                 if (groundY <= minWorldY + 1) continue;
+
+                // Limpa folhas/copa de arvores acima do chao na zona do impacto para a ilha nao ficar "flutuando" em cima de folhas!
+                clearLeavesAbove(chunk, lx, lz, groundY + 1, Math.min(skyMinY - 1, groundY + 18));
 
                 chunkHadImpact = true;
                 effectY = groundY + 2;
 
-                // 3. Funde a ilha com o chao e estruturas existentes + espalha destrocos!
+                // 3. Funde a ilha com o chao (destruindo/escavando crateras, rachaduras e estruturas parcialmente) + destrocos!
                 fuseColumnWithGround(chunk, lx, lz, wx, wz, groundY, dist,
                         hadEndStone, endStoneCount, hadObsidian, obsidianCount, hadBedrock, hadIronBars, inDebrisRing);
             }
@@ -2943,52 +2946,67 @@ public class IncursionManager {
 
         World w = chunk.getWorld();
         int maxWorldY = w.getMaxHeight() - 2;
+        int minWorldY = w.getMinHeight() + 3;
         Block topBlock = chunk.getBlock(lx, groundY, lz);
         Material groundMat = topBlock.getType();
 
         double n1 = impactFbm(wx * 0.08, wz * 0.08);
         double n2 = impactFbm(wx * 0.19 + 31.7, wz * 0.19 - 14.2);
+        double blastNoise = impactFbm(wx * 0.055 - 41.2, wz * 0.055 + 28.6);
+        double fissureNoise = Math.abs(impactFbm(wx * 0.042 + 7.3, wz * 0.042 - 19.1));
         double hash = Math.abs(impactHash(wx, wz)); // 0.0 .. 1.0
 
-        // A. CRATERA CENTRAL (dist <= 6.5): moldura de impacto onde a fonte/portal do End aterrissa
-        if (dist <= 6.5) {
-            if (!isProtectedGroundBlock(groundMat)) {
-                int targetY = Math.max(w.getMinHeight() + 5, impactGroundCenterY);
-                if (dist <= 3.6) {
-                    // Limpa levemente acima do centro para o portal/monumento ficar visivel
-                    for (int y = targetY + 1; y <= Math.min(maxWorldY, targetY + 6); y++) {
-                        Block b = chunk.getBlock(lx, y, lz);
-                        if (!isProtectedGroundBlock(b.getType())) {
-                            b.setType(Material.AIR, false);
-                        }
-                    }
-                    safeSetGroundBlock(chunk, lx, targetY - 1, lz, Material.OBSIDIAN);
-                    Material floorMat = (dist <= 2.4) ? Material.BEDROCK : Material.CRYING_OBSIDIAN;
-                    safeSetGroundBlock(chunk, lx, targetY, lz, floorMat);
-                } else {
-                    // Borda elevada/quebrada da cratera central
-                    int rimH = 1 + (int) Math.round((n2 + 1.0) * 1.2);
-                    for (int dy = 0; dy <= rimH; dy++) {
-                        Material m = (dy == rimH && hash > 0.65)
-                                ? Material.CRYING_OBSIDIAN
-                                : (hash > 0.35 ? Material.END_STONE : Material.OBSIDIAN);
-                        safeSetGroundBlock(chunk, lx, groundY + dy, lz, m);
-                    }
+        // A. MEGA-CRATERA CENTRAL (dist <= 18.5): explode e afunda o chao em formato de bacia real (-9 blocos no centro!)
+        double craterEdge = 17.5 + n2 * 3.0;
+        if (dist <= craterEdge) {
+            double normC = dist / craterEdge; // 0 centro -> 1 borda da cratera
+            int bowlDepth = (int) Math.round(9.0 * Math.pow(Math.max(0.0, 1.0 - normC * normC), 0.85));
+            int craterFloorY = Math.max(minWorldY + 2,
+                    (dist <= 5.5 ? impactGroundCenterY : groundY) - bowlDepth);
+
+            // Escava tudo acima do fundo da cratera (destruindo terreno/estruturas nao protegidas!)
+            carveDownTo(chunk, lx, lz, Math.min(maxWorldY, Math.max(groundY, impactGroundCenterY) + 8), craterFloorY + 1);
+
+            if (dist <= 4.2) {
+                safeSetGroundBlock(chunk, lx, craterFloorY - 1, lz, Material.OBSIDIAN);
+                safeSetGroundBlock(chunk, lx, craterFloorY, lz, dist <= 2.4 ? Material.BEDROCK : Material.CRYING_OBSIDIAN);
+            } else if (normC > 0.78) {
+                // Borda quebrada e arrebentada da cratera central
+                int rimH = 1 + (int) Math.round(Math.max(0.0, n2 + 0.5) * 2.0);
+                for (int dy = 0; dy <= rimH; dy++) {
+                    Material m = (dy == rimH && hash > 0.62)
+                            ? Material.CRYING_OBSIDIAN
+                            : pickCrashedEndMaterial(hash + dy * 0.17, n2, dy == rimH);
+                    safeSetGroundBlock(chunk, lx, craterFloorY + dy, lz, m);
+                }
+            } else {
+                // Parede e fundo destruidos da cratera (End Stone, Obsidiana, Magma e pedra exposta)
+                Material floorMat = (hash < 0.14)
+                        ? Material.MAGMA_BLOCK
+                        : (hash < 0.34 ? Material.OBSIDIAN : pickCrashedEndMaterial(hash, n2, true));
+                safeSetGroundBlock(chunk, lx, craterFloorY, lz, floorMat);
+                if (hash < 0.55) {
+                    safeSetGroundBlock(chunk, lx, craterFloorY - 1, lz, Material.DEEPSLATE);
+                }
+                if (hash < 0.04 && (floorMat == Material.OBSIDIAN || floorMat == Material.END_STONE)
+                        && !hasFlammableBlockNearby(w, wx, craterFloorY + 1, wz)) {
+                    safeSetGroundBlock(chunk, lx, craterFloorY + 1, lz, Material.FIRE);
                 }
             }
             return;
         }
 
-        // B. TORRES DE OBSIDIANA DESABADAS E QUEBRADAS (onde as 10 torres estavam penduradas!)
+        // B. TORRES DE OBSIDIANA DESABADAS E QUEBRADAS (cravam fundo no chao criando buraco ao redor!)
         if (hadObsidian) {
-            // Altura quebrada/irregular do pilar que cravou no chao (5 a 15 blocos)
-            int baseHeight = Math.max(5, Math.min(14, obsidianCount / 2 + 2));
+            int embedDepth = 2 + (int) Math.round(Math.abs(n2) * 2.5);
+            int baseY = Math.max(minWorldY + 2, groundY - embedDepth);
+            int baseHeight = Math.max(6, Math.min(14, obsidianCount / 2 + 3));
             int jagged = (int) Math.round(n2 * 3.5);
-            int pillarHeight = Math.max(3, Math.min(16, baseHeight + jagged));
+            int pillarHeight = Math.max(4, Math.min(16, baseHeight + jagged));
 
-            // Base esmagada ao redor
-            if (isNaturalOverworldTerrain(groundMat) && !isProtectedGroundBlock(groundMat)) {
-                safeSetGroundBlock(chunk, lx, groundY, lz, hash < 0.25 ? Material.MAGMA_BLOCK : Material.OBSIDIAN);
+            // Crava o pilar fundo no solo destruido
+            for (int y = baseY; y <= groundY; y++) {
+                safeSetGroundBlock(chunk, lx, y, lz, hash < 0.20 ? Material.MAGMA_BLOCK : Material.OBSIDIAN);
             }
             for (int dy = 1; dy <= pillarHeight; dy++) {
                 int y = groundY + dy;
@@ -2996,11 +3014,11 @@ public class IncursionManager {
                 Material mat;
                 if (dy == pillarHeight && hadIronBars && hash < 0.55) {
                     mat = Material.IRON_BARS;
-                } else if (dy == pillarHeight && hash < 0.28) {
+                } else if (dy == pillarHeight && hash < 0.30) {
                     mat = Material.CRYING_OBSIDIAN;
                 } else if (hash > 0.84) {
                     mat = Material.CRYING_OBSIDIAN;
-                } else if (hash > 0.72 && dy <= 3) {
+                } else if (hash > 0.70 && dy <= 3) {
                     mat = Material.BLACKSTONE;
                 } else {
                     mat = Material.OBSIDIAN;
@@ -3010,83 +3028,170 @@ public class IncursionManager {
             return;
         }
 
-        // C. CORPO PRINCIPAL DA ILHA DO END E ILHOTAS SATELITE FUNDIDAS COM O CHAO + ESTRUTURAS!
+        // C. RACHADURAS TECTONICAS / FISSURAS PROFUNDAS (rasgam o chao e partes de construcoes de 4 a 10 blocos fundo!)
+        boolean inFissure = (hadEndStone || hadBedrock || inDebrisRing)
+                && dist <= END_MAIN_ISLAND_RADIUS + 20.0
+                && fissureNoise < 0.068;
+        if (inFissure && groundMat != Material.WATER) {
+            double crackStrength = 1.0 - (fissureNoise / 0.068); // 1.0 no centro da fenda -> 0.0 na borda
+            int crackDepth = Math.max(3, (int) Math.round(3.0 + crackStrength * 7.0 + Math.abs(n2) * 2.0));
+            int floorY = Math.max(minWorldY + 2, groundY - crackDepth);
+
+            carveDownTo(chunk, lx, lz, groundY, floorY + 1);
+
+            Material bottomMat;
+            if (crackDepth >= 7 && hash < 0.18) {
+                bottomMat = Material.LAVA;
+            } else if (hash < 0.42) {
+                bottomMat = Material.MAGMA_BLOCK;
+            } else if (hash < 0.70) {
+                bottomMat = Material.CRYING_OBSIDIAN;
+            } else {
+                bottomMat = Material.OBSIDIAN;
+            }
+            safeSetGroundBlock(chunk, lx, floorY, lz, bottomMat);
+            safeSetGroundBlock(chunk, lx, floorY - 1, lz, Material.OBSIDIAN);
+            return;
+        }
+
+        // D. CORPO PRINCIPAL DA ILHA DO END E ILHOTAS SATELITE FUNDIDAS + CRATERAS DE DESTRUICAO!
         if (hadEndStone || hadBedrock) {
             boolean isStructure = !isNaturalOverworldTerrain(groundMat);
+            boolean isSatelliteIslet = dist > END_MAIN_ISLAND_RADIUS + 10.0;
 
-            if (isStructure) {
-                // ESTRUTURA EXISTENTE (casa, muralha, torre, ponte, etc.):
-                // Mantem a estrutura reconhecivel e meio engolida/fundida com a pedra do End!
-                if (isProtectedGroundBlock(groundMat)) {
-                    return; // Nunca sobrescreve baus, shulkers, fornalhas, camas, etc.
+            // 1) Ilhotas satelite caindo como meteoros: escavam uma cratera real de 3 a 6 blocos no chao!
+            if (isSatelliteIslet && !isProtectedGroundBlock(groundMat)) {
+                int pitDepth = 2 + (int) Math.round(Math.max(0.0, 1.0 - Math.abs(n2)) * 3.5);
+                int floorY = Math.max(minWorldY + 2, groundY - pitDepth);
+                carveDownTo(chunk, lx, lz, groundY, floorY + 1);
+                Material mat = (hash < 0.18) ? Material.OBSIDIAN : pickCrashedEndMaterial(hash, n2, true);
+                safeSetGroundBlock(chunk, lx, floorY, lz, mat);
+                if (hash < 0.45 && n1 > 0.15) {
+                    safeSetGroundBlock(chunk, lx, floorY + 1, lz, Material.END_STONE);
                 }
-                if (n1 > 0.08) {
-                    // Empilha uma placa/laje quebrada de End Stone por cima da estrutura (1..3 blocos)
-                    int capH = (n1 > 0.48) ? 3 : (n1 > 0.26 ? 2 : 1);
+                return;
+            }
+
+            // 2) ESTRUTURA EXISTENTE (casa, muralha, torre, ponte, etc.):
+            // Agora PARTE da estrutura e realmente quebrada/arrancada por crateras, enquanto o resto fica fundido e reconhecivel!
+            if (isStructure) {
+                if (isProtectedGroundBlock(groundMat)) {
+                    return; // Baus, shulkers, barris, camas, fornalhas, spawners ficam 100% seguros!
+                }
+                if (blastNoise < -0.20) {
+                    // Bolsao de explosao atravessa e destrói 2 a 6 blocos do telhado/parede, deixando escombros no buraco!
+                    int tearDepth = Math.max(2, Math.min(6, (int) Math.round((-blastNoise - 0.15) * 11.0)));
+                    int floorY = Math.max(minWorldY + 2, groundY - tearDepth);
+                    carveDownTo(chunk, lx, lz, groundY, floorY + 1);
+                    if (hash < 0.65) {
+                        safeSetGroundBlock(chunk, lx, floorY, lz,
+                                hash < 0.25 ? Material.COBBLESTONE : pickCrashedEndMaterial(hash, n2, true));
+                    }
+                    return;
+                }
+                if (n1 > 0.02) {
+                    // Crava End Stone DENTRO do topo da estrutura (substituindo 1 bloco) e sobe 1..2 blocos acima!
+                    safeSetGroundBlock(chunk, lx, groundY, lz, pickCrashedEndMaterial(hash, n2, false));
+                    int capH = (n1 > 0.45) ? 2 : 1;
                     for (int dy = 1; dy <= capH; dy++) {
                         int y = groundY + dy;
                         if (y >= maxWorldY) break;
-                        Material m = pickCrashedEndMaterial(hash, n2, dy == capH);
-                        safeSetGroundBlock(chunk, lx, y, lz, m);
+                        safeSetGroundBlock(chunk, lx, y, lz, pickCrashedEndMaterial(hash + dy * 0.15, n2, dy == capH));
                     }
-                } else if (n1 > -0.18 && hash < 0.22) {
-                    // Detalhe sutil de rachadura/destroco encostado na estrutura
-                    safeSetGroundBlock(chunk, lx, groundY + 1, lz,
-                            hash < 0.11 ? Material.END_STONE_BRICK_SLAB : Material.END_STONE);
+                } else if (hash < 0.22) {
+                    // Pequeno lascado/buraco de 1 bloco no telhado/muro da estrutura
+                    carveDownTo(chunk, lx, lz, groundY, groundY);
                 }
                 return;
             }
 
-            // TERRENO NATURAL (grama, terra, pedra, areia, agua, arvores):
-            // Mistura organicamente o terreno do Overworld com a Ilha do End esmagada!
+            // 3) TERRENO NATURAL (grama, terra, pedra, areia, agua, troncos):
             if (groundMat == Material.WATER) {
-                // Ilha afundando/fundindo na agua
-                if (n1 > -0.35) {
-                    for (int dy = -2; dy <= 1; dy++) {
+                if (n1 > -0.30) {
+                    for (int dy = -3; dy <= 1; dy++) {
                         int y = groundY + dy;
-                        if (y <= w.getMinHeight() + 2 || y >= maxWorldY) continue;
-                        Material m = (dy == 1 && n2 < 0.15) ? Material.AIR : pickCrashedEndMaterial(hash, n2, dy >= 0);
-                        if (m != Material.AIR) {
-                            safeSetGroundBlock(chunk, lx, y, lz, m);
-                        }
+                        if (y <= minWorldY || y >= maxWorldY) continue;
+                        if (dy == 1 && n2 < 0.20) continue;
+                        safeSetGroundBlock(chunk, lx, y, lz, pickCrashedEndMaterial(hash + dy * 0.1, n2, dy >= 0));
                     }
                 }
                 return;
             }
 
-            // Mistura ~74% End fundido vs ~26% terreno original chamuscado aparecendo entre as fendas
-            if (n1 > -0.34) {
-                // Substitui a camada superficial natural por pedra do End / fissuras
+            // Se cair sobre tronco de arvore, decepa/quebra a arvore!
+            if (groundMat.name().endsWith("_LOG")) {
+                int cutDepth = 2 + (int) Math.round(hash * 4.0);
+                int stumpY = Math.max(minWorldY + 2, groundY - cutDepth);
+                carveDownTo(chunk, lx, lz, groundY, stumpY + 1);
+                if (hash < 0.55) {
+                    safeSetGroundBlock(chunk, lx, stumpY, lz, Material.END_STONE);
+                }
+                return;
+            }
+
+            // BOLSOES DE CRATERAS EXPLODIDAS DENTRO DA ILHA (destroi e afunda partes do chao de 2 a 7 blocos!)
+            if (blastNoise < -0.18) {
+                int pitDepth = Math.max(2, Math.min(7, (int) Math.round((-blastNoise - 0.12) * 12.0 + Math.abs(n2) * 1.5)));
+                int floorY = Math.max(minWorldY + 2, groundY - pitDepth);
+
+                carveDownTo(chunk, lx, lz, groundY, floorY + 1);
+
+                Material pitMat;
+                if (hash < 0.12) {
+                    pitMat = Material.MAGMA_BLOCK;
+                } else if (hash < 0.28) {
+                    pitMat = Material.COBBLED_DEEPSLATE;
+                } else if (hash < 0.44) {
+                    pitMat = Material.COBBLESTONE;
+                } else {
+                    pitMat = pickCrashedEndMaterial(hash, n2, true);
+                }
+                safeSetGroundBlock(chunk, lx, floorY, lz, pitMat);
+                if (hash < 0.35 && floorY - 1 > minWorldY) {
+                    safeSetGroundBlock(chunk, lx, floorY - 1, lz, Material.DEEPSLATE);
+                }
+                if (hash < 0.025 && (pitMat == Material.OBSIDIAN || pitMat == Material.END_STONE)
+                        && !hasFlammableBlockNearby(w, wx, floorY + 1, wz)) {
+                    safeSetGroundBlock(chunk, lx, floorY + 1, lz, Material.FIRE);
+                }
+                return;
+            }
+
+            // RESTANTE DA ILHA: placas esmagadas de End Stone fundidas com o terreno natural (e fendas do Overworld)
+            if (n1 > -0.28) {
+                // Afunda 1 bloco em algumas areas e levanta cristas quebradas em outras (terreno todo acidentado!)
+                int baseOffset = (n1 < 0.0) ? -1 : 0;
+                if (baseOffset < 0) {
+                    carveDownTo(chunk, lx, lz, groundY, groundY);
+                }
+                int surfY = Math.max(minWorldY + 2, groundY + baseOffset);
                 Material surfMat = pickCrashedEndMaterial(hash, n2, true);
-                safeSetGroundBlock(chunk, lx, groundY, lz, surfMat);
-                if (groundY - 1 > w.getMinHeight() + 3 && hash < 0.65) {
-                    Block below = chunk.getBlock(lx, groundY - 1, lz);
+                safeSetGroundBlock(chunk, lx, surfY, lz, surfMat);
+                if (surfY - 1 > minWorldY && hash < 0.65) {
+                    Block below = chunk.getBlock(lx, surfY - 1, lz);
                     if (isNaturalOverworldTerrain(below.getType()) && !isProtectedGroundBlock(below.getType())) {
-                        below.setType(hash < 0.18 ? Material.DEEPSLATE : Material.END_STONE, false);
+                        below.setType(hash < 0.22 ? Material.DEEPSLATE : Material.END_STONE, false);
                     }
                 }
 
-                // Relevo irregular de placas tombadas da ilha (1 a 4 blocos em cristas/bordas)
                 int stackHeight = 0;
-                if (n1 > 0.18) {
-                    stackHeight = 1 + (int) Math.round((n1 - 0.18) * 3.8);
+                if (n1 > 0.22) {
+                    stackHeight = 1 + (int) Math.round((n1 - 0.22) * 3.5);
                     if (endStoneCount >= 4 && n2 > 0.25) {
                         stackHeight++;
                     }
                     stackHeight = Math.min(4, stackHeight);
-                } else if (hash < 0.12) {
+                } else if (hash < 0.10) {
                     stackHeight = 1;
                 }
 
                 for (int dy = 1; dy <= stackHeight; dy++) {
-                    int y = groundY + dy;
+                    int y = surfY + dy;
                     if (y >= maxWorldY) break;
-                    Material m = pickCrashedEndMaterial(hash + dy * 0.13, n2, dy == stackHeight);
-                    safeSetGroundBlock(chunk, lx, y, lz, m);
+                    safeSetGroundBlock(chunk, lx, y, lz, pickCrashedEndMaterial(hash + dy * 0.13, n2, dy == stackHeight));
                 }
 
-                // Destrocos no topo: lajes, muros, hastes do End ou brasas raras
-                int topY = groundY + stackHeight + 1;
+                int topY = surfY + stackHeight + 1;
                 if (topY < maxWorldY && chunk.getBlock(lx, topY, lz).getType().isAir()) {
                     if (hash > 0.965) {
                         chunk.getBlock(lx, topY, lz).setType(Material.END_ROD, false);
@@ -3094,47 +3199,57 @@ public class IncursionManager {
                         chunk.getBlock(lx, topY, lz).setType(Material.END_STONE_BRICK_SLAB, false);
                     } else if (hash > 0.895 && stackHeight >= 1) {
                         chunk.getBlock(lx, topY, lz).setType(Material.END_STONE_BRICK_WALL, false);
-                    } else if (hash < 0.014 && (surfMat == Material.OBSIDIAN || surfMat == Material.END_STONE)
+                    } else if (hash < 0.016 && (surfMat == Material.OBSIDIAN || surfMat == Material.END_STONE)
                             && !hasFlammableBlockNearby(w, wx, topY, wz)) {
                         chunk.getBlock(lx, topY, lz).setType(Material.FIRE, false);
                     }
                 }
             } else {
-                // Fenda onde o chao do Overworld ainda aparece (chamuscado/esfarelado pela colisao!)
-                if (hash < 0.35) {
+                // Chao original do Overworld parcialmente afundado e chamuscado entre as placas do End
+                if (hash < 0.25) {
+                    carveDownTo(chunk, lx, lz, groundY, groundY);
+                    safeSetGroundBlock(chunk, lx, groundY - 1, lz, hash < 0.12 ? Material.COBBLESTONE : Material.COARSE_DIRT);
+                } else if (hash < 0.50) {
                     safeSetGroundBlock(chunk, lx, groundY, lz, Material.COARSE_DIRT);
-                } else if (hash < 0.55) {
-                    safeSetGroundBlock(chunk, lx, groundY, lz, Material.GRAVEL);
                 } else if (hash < 0.68) {
-                    safeSetGroundBlock(chunk, lx, groundY, lz, Material.COBBLESTONE);
-                } else if (hash < 0.74) {
+                    safeSetGroundBlock(chunk, lx, groundY, lz, Material.GRAVEL);
+                } else if (hash < 0.78) {
                     safeSetGroundBlock(chunk, lx, groundY, lz, Material.MAGMA_BLOCK);
                 }
             }
             return;
         }
 
-        // D. ANEL EXTERNO DE DESTROCOS (escombros arremessados ao redor do impacto!)
-        if (inDebrisRing && isNaturalOverworldTerrain(groundMat) && groundMat != Material.WATER) {
+        // E. ANEL EXTERNO DE DESTROCOS + PEQUENAS CRATERAS DE ESTILHACOS ARREMESSADOS!
+        if (inDebrisRing && groundMat != Material.WATER && !isProtectedGroundBlock(groundMat)) {
             double edgeProgress = Math.max(0.0, Math.min(1.0, (dist - (END_MAIN_ISLAND_RADIUS - 6.0)) / 40.0));
-            double debrisChance = (1.0 - edgeProgress) * 0.32;
+            // Pequenas crateras secundarias de estilhacos que explodiram ao redor da ilha!
+            if (blastNoise < -0.44 && edgeProgress < 0.75) {
+                int miniDepth = Math.max(1, (int) Math.round((-blastNoise - 0.40) * 9.0));
+                int floorY = Math.max(minWorldY + 2, groundY - miniDepth);
+                carveDownTo(chunk, lx, lz, groundY, floorY + 1);
+                safeSetGroundBlock(chunk, lx, floorY, lz,
+                        hash < 0.40 ? Material.END_STONE : (hash < 0.65 ? Material.OBSIDIAN : Material.COBBLESTONE));
+                return;
+            }
+
+            if (!isNaturalOverworldTerrain(groundMat)) return;
+            double debrisChance = (1.0 - edgeProgress) * 0.34;
             if (hash < debrisChance) {
-                if (n2 > 0.30) {
-                    // Pedregulhos / destrocos de End Stone e Obsidiana caidos
+                if (n2 > 0.28) {
                     int h = (n2 > 0.58) ? 2 : 1;
                     for (int dy = 1; dy <= h; dy++) {
                         int y = groundY + dy;
                         if (y >= maxWorldY) break;
                         Material m = (hash < debrisChance * 0.30)
                                 ? Material.OBSIDIAN
-                                : (hash < debrisChance * 0.50 ? Material.COBBLED_DEEPSLATE : Material.END_STONE);
+                                : (hash < debrisChance * 0.52 ? Material.COBBLED_DEEPSLATE : Material.END_STONE);
                         safeSetGroundBlock(chunk, lx, y, lz, m);
                     }
-                } else if (hash < debrisChance * 0.45) {
-                    // Estilhacos de laje/cascalho no chao
+                } else if (hash < debrisChance * 0.48) {
                     safeSetGroundBlock(chunk, lx, groundY, lz,
-                            hash < debrisChance * 0.22 ? Material.COARSE_DIRT : Material.END_STONE);
-                    if (groundY + 1 < maxWorldY && chunk.getBlock(lx, groundY + 1, lz).getType().isAir() && hash < debrisChance * 0.20) {
+                            hash < debrisChance * 0.24 ? Material.COARSE_DIRT : Material.END_STONE);
+                    if (groundY + 1 < maxWorldY && chunk.getBlock(lx, groundY + 1, lz).getType().isAir() && hash < debrisChance * 0.22) {
                         chunk.getBlock(lx, groundY + 1, lz).setType(
                                 n1 > 0 ? Material.END_STONE_BRICK_SLAB : Material.BLACKSTONE_SLAB, false);
                     }
@@ -3142,6 +3257,34 @@ public class IncursionManager {
                     safeSetGroundBlock(chunk, lx, groundY, lz,
                             n1 > 0.2 ? Material.BLACKSTONE : Material.COBBLESTONE);
                 }
+            }
+        }
+    }
+
+    private void carveDownTo(Chunk chunk, int lx, int lz, int fromY, int toY) {
+        int minY = chunk.getWorld().getMinHeight() + 2;
+        int maxY = chunk.getWorld().getMaxHeight() - 1;
+        int start = Math.min(maxY, fromY);
+        int end = Math.max(minY, toY);
+        for (int y = start; y >= end; y--) {
+            Block b = chunk.getBlock(lx, y, lz);
+            Material m = b.getType();
+            if (m.isAir() || isProtectedGroundBlock(m) || m == Material.BEDROCK) {
+                continue;
+            }
+            b.setType(Material.AIR, false);
+        }
+    }
+
+    private void clearLeavesAbove(Chunk chunk, int lx, int lz, int fromY, int toY) {
+        int maxY = chunk.getWorld().getMaxHeight() - 1;
+        int end = Math.min(maxY, toY);
+        for (int y = fromY; y <= end; y++) {
+            Block b = chunk.getBlock(lx, y, lz);
+            Material m = b.getType();
+            if (m.isAir()) continue;
+            if (m.name().endsWith("_LEAVES") || isPassableFoliage(m)) {
+                b.setType(Material.AIR, false);
             }
         }
     }
@@ -3165,8 +3308,8 @@ public class IncursionManager {
                 w.getChunkAt(impactCenterX >> 4, impactCenterZ >> 4).load();
             }
 
-            // Reconstroi a fonte/portal do End cravada na cratera central no chao!
-            int cy = Math.max(w.getMinHeight() + 6, impactGroundCenterY);
+            // Reconstroi a fonte/portal do End cravada NO FUNDO da mega-cratera central no chao!
+            int cy = Math.max(w.getMinHeight() + 6, impactGroundCenterY - 8);
             for (int dx = -3; dx <= 3; dx++) {
                 for (int dz = -3; dz <= 3; dz++) {
                     double d = Math.hypot(dx, dz);
@@ -3246,7 +3389,7 @@ public class IncursionManager {
         int clampedStart = Math.min(w.getMaxHeight() - 2, startY);
         for (int y = clampedStart; y >= minY; y--) {
             Material m = w.getBlockAt(x, y, z).getType();
-            if (!m.isAir() && !isPassableFoliage(m)) {
+            if (!m.isAir() && !isPassableFoliage(m) && !m.name().endsWith("_LEAVES")) {
                 return y;
             }
         }
@@ -3257,7 +3400,7 @@ public class IncursionManager {
         int clampedStart = Math.min(chunk.getWorld().getMaxHeight() - 2, startY);
         for (int y = clampedStart; y >= minY; y--) {
             Material m = chunk.getBlock(lx, y, lz).getType();
-            if (!m.isAir() && !isPassableFoliage(m)) {
+            if (!m.isAir() && !isPassableFoliage(m) && !m.name().endsWith("_LEAVES")) {
                 return y;
             }
         }
