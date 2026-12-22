@@ -2556,11 +2556,13 @@ public class IncursionManager {
         this.impactSkySurfaceY = target.skySurfaceY;
         this.impactNoiseSeed = ThreadLocalRandom.current().nextLong();
 
-        // Garante chunk central carregado para detectar portal e altura real do chao
+        // Garante chunk central carregado para detectar portal e altura REAL do chao (sem ser enganado por telhados!)
         if (!w.isChunkLoaded(impactCenterX >> 4, impactCenterZ >> 4)) {
             w.getChunkAt(impactCenterX >> 4, impactCenterZ >> 4).load();
         }
-        this.impactGroundCenterY = findRealGroundY(w, impactCenterX, impactCenterZ, Math.max(w.getMinHeight() + 12, impactSkySurfaceY - 42));
+        int detectedGroundY = findRealGroundY(w, impactCenterX, impactCenterZ, Math.max(w.getMinHeight() + 12, impactSkySurfaceY - 42));
+        // Se o admin esta no chao abaixo de um telhado/estrutura, usa a menor altura entre o chao detectado e a posicao do admin
+        this.impactGroundCenterY = Math.min(detectedGroundY, Math.max(w.getMinHeight() + 16, pLoc.getBlockY() - 1));
         this.impactHasPortal = detectSkyPortalPresence(w, impactCenterX, impactCenterZ, impactSkySurfaceY);
 
         // Remove hologramas flutuantes antigos no ceu proximo ao centro da ilha
@@ -2946,7 +2948,7 @@ public class IncursionManager {
                 effectY = groundY + 2;
 
                 // 3. Funde a ilha com o chao (destruindo/escavando crateras, rachaduras e estruturas parcialmente) + destrocos!
-                fuseColumnWithGround(chunk, lx, lz, wx, wz, groundY, dist,
+                fuseColumnWithGround(chunk, lx, lz, wx, wz, groundY, skyMinY - 1, dist,
                         hadEndStone, endStoneCount, hadObsidian, obsidianCount, hadBedrock, hadIronBars, inDebrisRing);
             }
         }
@@ -2968,7 +2970,7 @@ public class IncursionManager {
     }
 
     private void fuseColumnWithGround(
-            Chunk chunk, int lx, int lz, int wx, int wz, int groundY, double dist,
+            Chunk chunk, int lx, int lz, int wx, int wz, int groundY, int skyCeilY, double dist,
             boolean hadEndStone, int endStoneCount,
             boolean hadObsidian, int obsidianCount,
             boolean hadBedrock, boolean hadIronBars,
@@ -2986,21 +2988,23 @@ public class IncursionManager {
         double fissureNoise = Math.abs(impactFbm(wx * 0.042 + 7.3, wz * 0.042 - 19.1));
         double hash = Math.abs(impactHash(wx, wz)); // 0.0 .. 1.0
 
-        // A. MEGA-CRATERA CENTRAL (dist <= 18.5): explode e afunda o chao em formato de bacia real (-9 blocos no centro!)
-        double craterEdge = 17.5 + n2 * 3.0;
+        // A. MEGA-CRATERA CENTRAL (dist <= 26): rompe QUALQUER estrutura acima e afunda o chao REAL em ate 13 blocos!
+        double craterEdge = 25.0 + n2 * 3.5;
         if (dist <= craterEdge) {
             double normC = dist / craterEdge; // 0 centro -> 1 borda da cratera
-            int bowlDepth = (int) Math.round(9.0 * Math.pow(Math.max(0.0, 1.0 - normC * normC), 0.85));
-            int craterFloorY = Math.max(minWorldY + 2,
-                    (dist <= 5.5 ? impactGroundCenterY : groundY) - bowlDepth);
+            int bowlDepth = (int) Math.round(13.0 * Math.pow(Math.max(0.0, 1.0 - normC * normC), 0.85));
+            // Usa o chao REAL (impactGroundCenterY) na parte interna para atravessar telhados/predios inteiros e rasgar o chao!
+            int refY = (normC < 0.72) ? impactGroundCenterY : Math.min(groundY, impactGroundCenterY + 3);
+            int craterFloorY = Math.max(minWorldY + 2, refY - bowlDepth);
 
-            // Escava tudo acima do fundo da cratera (destruindo terreno/estruturas nao protegidas!)
-            carveDownTo(chunk, lx, lz, Math.min(maxWorldY, Math.max(groundY, impactGroundCenterY) + 8), craterFloorY + 1);
+            // Escava TUDO de cima (telhados, paredes, chao) ate o fundo real da cratera!
+            int carveTop = Math.min(maxWorldY, Math.max(groundY + 6, Math.min(skyCeilY, impactGroundCenterY + 35)));
+            carveDownTo(chunk, lx, lz, carveTop, craterFloorY + 1);
 
             if (dist <= 4.2) {
                 safeSetGroundBlock(chunk, lx, craterFloorY - 1, lz, Material.OBSIDIAN);
                 safeSetGroundBlock(chunk, lx, craterFloorY, lz, dist <= 2.4 ? Material.BEDROCK : Material.CRYING_OBSIDIAN);
-            } else if (normC > 0.78) {
+            } else if (normC > 0.84) {
                 // Borda quebrada e arrebentada da cratera central
                 int rimH = 1 + (int) Math.round(Math.max(0.0, n2 + 0.5) * 2.0);
                 for (int dy = 0; dy <= rimH; dy++) {
@@ -3011,14 +3015,14 @@ public class IncursionManager {
                 }
             } else {
                 // Parede e fundo destruidos da cratera (End Stone, Obsidiana, Magma e pedra exposta)
-                Material floorMat = (hash < 0.14)
+                Material floorMat = (hash < 0.16)
                         ? Material.MAGMA_BLOCK
-                        : (hash < 0.34 ? Material.OBSIDIAN : pickCrashedEndMaterial(hash, n2, true));
+                        : (hash < 0.36 ? Material.OBSIDIAN : pickCrashedEndMaterial(hash, n2, true));
                 safeSetGroundBlock(chunk, lx, craterFloorY, lz, floorMat);
-                if (hash < 0.55) {
+                if (hash < 0.60) {
                     safeSetGroundBlock(chunk, lx, craterFloorY - 1, lz, Material.DEEPSLATE);
                 }
-                if (hash < 0.04 && (floorMat == Material.OBSIDIAN || floorMat == Material.END_STONE)
+                if (hash < 0.045 && (floorMat == Material.OBSIDIAN || floorMat == Material.END_STONE)
                         && !hasFlammableBlockNearby(w, wx, craterFloorY + 1, wz)) {
                     safeSetGroundBlock(chunk, lx, craterFloorY + 1, lz, Material.FIRE);
                 }
@@ -3108,9 +3112,9 @@ public class IncursionManager {
                 if (isProtectedGroundBlock(groundMat)) {
                     return; // Baus, shulkers, barris, camas, fornalhas, spawners ficam 100% seguros!
                 }
-                if (blastNoise < -0.20) {
-                    // Bolsao de explosao atravessa e destrói 2 a 6 blocos do telhado/parede, deixando escombros no buraco!
-                    int tearDepth = Math.max(2, Math.min(6, (int) Math.round((-blastNoise - 0.15) * 11.0)));
+                if (blastNoise < 0.05) {
+                    // Bolsao de explosao atravessa e destrói 3 a 9 blocos do telhado/parede/piso, deixando escombros no buraco!
+                    int tearDepth = Math.max(3, Math.min(9, (int) Math.round((0.12 - blastNoise) * 14.0)));
                     int floorY = Math.max(minWorldY + 2, groundY - tearDepth);
                     carveDownTo(chunk, lx, lz, groundY, floorY + 1);
                     if (hash < 0.65) {
@@ -3119,7 +3123,7 @@ public class IncursionManager {
                     }
                     return;
                 }
-                if (n1 > 0.02) {
+                if (n1 > 0.05) {
                     // Crava End Stone DENTRO do topo da estrutura (substituindo 1 bloco) e sobe 1..2 blocos acima!
                     safeSetGroundBlock(chunk, lx, groundY, lz, pickCrashedEndMaterial(hash, n2, false));
                     int capH = (n1 > 0.45) ? 2 : 1;
@@ -3128,9 +3132,9 @@ public class IncursionManager {
                         if (y >= maxWorldY) break;
                         safeSetGroundBlock(chunk, lx, y, lz, pickCrashedEndMaterial(hash + dy * 0.15, n2, dy == capH));
                     }
-                } else if (hash < 0.22) {
-                    // Pequeno lascado/buraco de 1 bloco no telhado/muro da estrutura
-                    carveDownTo(chunk, lx, lz, groundY, groundY);
+                } else if (hash < 0.30) {
+                    // Pequeno lascado/buraco de 1..2 blocos no telhado/muro da estrutura
+                    carveDownTo(chunk, lx, lz, groundY, groundY - 1);
                 }
                 return;
             }
@@ -3339,7 +3343,7 @@ public class IncursionManager {
             }
 
             // Reconstroi a fonte/portal do End cravada NO FUNDO da mega-cratera central no chao!
-            int cy = Math.max(w.getMinHeight() + 6, impactGroundCenterY - 8);
+            int cy = Math.max(w.getMinHeight() + 6, impactGroundCenterY - 12);
             for (int dx = -3; dx <= 3; dx++) {
                 for (int dz = -3; dz <= 3; dz++) {
                     double d = Math.hypot(dx, dz);
