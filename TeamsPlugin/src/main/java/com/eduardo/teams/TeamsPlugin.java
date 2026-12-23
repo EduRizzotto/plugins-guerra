@@ -58,6 +58,9 @@ import com.eduardo.teams.doom.DoomCommand;
 import com.eduardo.teams.doom.DoomListener;
 import com.eduardo.teams.doom.DoomManager;
 import com.eduardo.teams.easteregg.DoomWatcherManager;
+import com.eduardo.teams.endcollision.EndOverworldCollisionCommand;
+import com.eduardo.teams.endcollision.EndOverworldCollisionListener;
+import com.eduardo.teams.endcollision.EndOverworldCollisionManager;
 import com.eduardo.teams.incursion.ImpactCommand;
 import com.eduardo.teams.incursion.IncursionCommand;
 import com.eduardo.teams.incursion.IncursionListener;
@@ -141,6 +144,7 @@ public final class TeamsPlugin extends JavaPlugin {
     private DoomWatcherManager doomWatcherManager;
     private SilentEventManager silentEventManager;
     private IncursionManager incursionManager;
+    private EndOverworldCollisionManager endCollisionManager;
     private EndStormManager endStormManager;
     private NetherStormManager netherStormManager;
     private BattleRoyaleManager battleRoyaleManager;
@@ -230,6 +234,9 @@ public final class TeamsPlugin extends JavaPlugin {
         this.incursionManager.setBaseManager(this.baseManager);
         this.incursionManager.setZoneManager(this.zoneManager);
         this.incursionManager.setCompassManager(this.compassManager);
+        this.endCollisionManager = new EndOverworldCollisionManager(this);
+        this.endCollisionManager.setBaseManager(this.baseManager);
+        this.endCollisionManager.setZoneManager(this.zoneManager);
         this.ctfManager.setCompassManager(this.compassManager);
         baseCommand.setCtfManager(this.ctfManager);
         CtfCommand ctfCommand = new CtfCommand(this.ctfManager);
@@ -613,6 +620,22 @@ public final class TeamsPlugin extends JavaPlugin {
             impactoCmd.setTabCompleter(impactCommand);
         }
 
+        EndOverworldCollisionCommand endColCmd = new EndOverworldCollisionCommand(this.endCollisionManager);
+        PluginCommand colisaoEndCmd = getCommand("colisaoend");
+        if (colisaoEndCmd != null) {
+            colisaoEndCmd.setExecutor(endColCmd);
+            colisaoEndCmd.setTabCompleter(endColCmd);
+        }
+
+        com.eduardo.teams.disc.CustomDiscManager customDiscManager = new com.eduardo.teams.disc.CustomDiscManager(this);
+        getServer().getPluginManager().registerEvents(new com.eduardo.teams.disc.CustomDiscListener(this, customDiscManager), this);
+        com.eduardo.teams.disc.DiscoCommand discoCommand = new com.eduardo.teams.disc.DiscoCommand(customDiscManager);
+        PluginCommand discoCmd = getCommand("disco");
+        if (discoCmd != null) {
+            discoCmd.setExecutor(discoCommand);
+            discoCmd.setTabCompleter(discoCommand);
+        }
+
         PluginCommand silenciosoCmd = getCommand("silencioso");
         if (silenciosoCmd != null) {
             silenciosoCmd.setExecutor((sender, command, label, args) -> {
@@ -722,11 +745,13 @@ public final class TeamsPlugin extends JavaPlugin {
         pm.registerEvents(new SkyHuntListener(this.skyHuntManager), this);
         pm.registerEvents(new SilentEventListener(this.silentEventManager), this);
         pm.registerEvents(new IncursionListener(this.incursionManager), this);
+        pm.registerEvents(new EndOverworldCollisionListener(this.endCollisionManager), this);
         pm.registerEvents(new EventCompassListener(this.compassManager, null), this);
 
         BukkitVoicechatService vcService = getServer().getServicesManager().load(BukkitVoicechatService.class);
         if (vcService != null) {
             TeamVoicechatIntegration vcIntegration = new TeamVoicechatIntegration(this, this.teamManager);
+            this.voicechatIntegration = vcIntegration;
             this.teamManager.setVoicechatIntegration(vcIntegration);
             if (this.incursionManager != null) {
                 this.incursionManager.setVoicechatIntegration(vcIntegration);
@@ -778,8 +803,17 @@ public final class TeamsPlugin extends JavaPlugin {
     public DimensionLockManager getDimensionLockManager() { return this.dimensionLockManager; }
     public BifrostManager getBifrostManager() { return this.bifrostManager; }
 
+    private TeamVoicechatIntegration voicechatIntegration;
+
+    public TeamVoicechatIntegration getVoicechatIntegration() {
+        return this.voicechatIntegration;
+    }
+
     @Override
     public void onDisable() {
+        if (this.voicechatIntegration != null) {
+            this.voicechatIntegration.stopAllJukeboxMusic();
+        }
         if (this.autoEventScheduler != null) {
             this.autoEventScheduler.shutdown();
         }
@@ -797,6 +831,9 @@ public final class TeamsPlugin extends JavaPlugin {
         }
         if (this.incursionManager != null) {
             this.incursionManager.shutdown();
+        }
+        if (this.endCollisionManager != null) {
+            this.endCollisionManager.shutdown();
         }
         if (this.endStormManager != null) {
             this.endStormManager.shutdown();

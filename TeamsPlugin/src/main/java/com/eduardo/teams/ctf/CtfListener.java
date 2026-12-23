@@ -5,6 +5,7 @@ import com.eduardo.teams.ctf.CtfManager.TeamFlag;
 import com.eduardo.teams.util.EventItemProtectionUtil;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
@@ -103,6 +104,19 @@ public class CtfListener implements Listener {
 
         if (!ctfManager.isActive()) {
             return;
+        }
+
+        // Bloqueia foguetes de impulso com Elytra para TODOS os jogadores durante o CTF
+        if (handItem != null && handItem.getType() == Material.FIREWORK_ROCKET
+                && player.getGameMode() != GameMode.CREATIVE
+                && player.getGameMode() != GameMode.SPECTATOR) {
+            ItemStack chest = player.getInventory().getChestplate();
+            if (player.isGliding() || (chest != null && chest.getType() == Material.ELYTRA)) {
+                event.setCancelled(true);
+                player.setGliding(false);
+                player.sendActionBar(Component.text("🚩 O uso de Elytra e Foguetes está bloqueado durante o Capture The Flag!", NamedTextColor.RED));
+                return;
+            }
         }
 
         // Bloqueia itens de mobilidade/teleporte para quem esta carregando a bandeira
@@ -303,9 +317,12 @@ public class CtfListener implements Listener {
         if (!ctfManager.isActive() || !event.isGliding()) {
             return;
         }
-        if (event.getEntity() instanceof Player player && ctfManager.isCarryingFlag(player.getUniqueId())) {
+        if (event.getEntity() instanceof Player player
+                && player.getGameMode() != GameMode.CREATIVE
+                && player.getGameMode() != GameMode.SPECTATOR) {
             event.setCancelled(true);
-            player.sendActionBar(Component.text("🚩 Você não pode voar de Elytra enquanto carrega a bandeira!", NamedTextColor.RED));
+            player.setGliding(false);
+            player.sendActionBar(Component.text("🚩 O uso de Elytra está bloqueado durante o Capture The Flag!", NamedTextColor.RED));
         }
     }
 

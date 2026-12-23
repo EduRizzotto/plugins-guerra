@@ -6,17 +6,21 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityToggleGlideEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerPortalEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.inventory.ItemStack;
 
 /**
  * Listener do evento Battle Royale:
@@ -111,6 +115,41 @@ public class BattleRoyaleListener implements Listener {
         if (!arenaWorld.getWorldBorder().isInside(to)) {
             event.setCancelled(true);
             event.getPlayer().sendMessage(Component.text("⚔ Você não pode se teleportar para fora da barreira do Battle Royale!", NamedTextColor.RED));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onToggleGlide(EntityToggleGlideEvent event) {
+        if (!brManager.isActive() || !event.isGliding()) {
+            return;
+        }
+        if (event.getEntity() instanceof Player player
+                && player.getGameMode() != GameMode.CREATIVE
+                && player.getGameMode() != GameMode.SPECTATOR) {
+            event.setCancelled(true);
+            player.setGliding(false);
+            player.sendActionBar(Component.text("⚔ O uso de Elytra está bloqueado durante o Battle Royale!", NamedTextColor.RED));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onFireworkBoost(PlayerInteractEvent event) {
+        if (!brManager.isActive()) {
+            return;
+        }
+        ItemStack handItem = event.getItem();
+        if (handItem == null || handItem.getType() != Material.FIREWORK_ROCKET) {
+            return;
+        }
+        Player player = event.getPlayer();
+        if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) {
+            return;
+        }
+        ItemStack chest = player.getInventory().getChestplate();
+        if (player.isGliding() || (chest != null && chest.getType() == Material.ELYTRA)) {
+            event.setCancelled(true);
+            player.setGliding(false);
+            player.sendActionBar(Component.text("⚔ O uso de Elytra e Foguetes está bloqueado durante o Battle Royale!", NamedTextColor.RED));
         }
     }
 }

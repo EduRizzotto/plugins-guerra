@@ -171,6 +171,14 @@ commands:
     description: Derruba a Ilha do End flutuante acima do admin, fundindo-a com o chao e estruturas existentes com destrocos (apenas OP/admin).
     aliases: [colisao, quedaend]
     usage: /impacto [status]
+  colisaoend:
+    description: Funde o The End com todo o Overworld (ilhas de End Stone, Chorus e End Cities em ruinas com Barcos, Shulkers e Elytras) (apenas OP/admin).
+    aliases: [endcolisao, fusaoend, endoverworld]
+    usage: /colisaoend <on|off|status|cidade>
+  disco:
+    description: Entrega um disco de musica customizado para tocar em Jukeboxes via Simple Voice Chat (apenas OP/admin).
+    aliases: [discos, musicdisc]
+    usage: /disco <nome> [jogador]
 permissions:
   teams.admin:
     description: Permite pegar e gerenciar as molduras de placar do servidor.

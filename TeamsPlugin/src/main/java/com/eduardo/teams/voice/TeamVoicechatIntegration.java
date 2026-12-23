@@ -10,6 +10,7 @@ import de.maxhenkel.voicechat.api.VoicechatConnection;
 import de.maxhenkel.voicechat.api.VoicechatPlugin;
 import de.maxhenkel.voicechat.api.VoicechatServerApi;
 import de.maxhenkel.voicechat.api.audiochannel.AudioPlayer;
+import de.maxhenkel.voicechat.api.audiochannel.LocationalAudioChannel;
 import de.maxhenkel.voicechat.api.audiochannel.StaticAudioChannel;
 import de.maxhenkel.voicechat.api.events.CreateGroupEvent;
 import de.maxhenkel.voicechat.api.events.EventRegistration;
@@ -22,6 +23,7 @@ import de.maxhenkel.voicechat.api.opus.OpusEncoderMode;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.entity.Player;
 
 import javax.sound.sampled.AudioFormat;
@@ -54,9 +56,12 @@ public class TeamVoicechatIntegration implements VoicechatPlugin {
     private final TeamManager teamManager;
 
     private static final String INCURSION_MUSIC_CATEGORY = "incursion_music";
+    private static final String CUSTOM_DISCS_CATEGORY = "custom_discs";
 
     private volatile VoicechatServerApi serverApi;
     private volatile short[] incursionEndPcm;
+    private final Map<String, short[]> customDiscTracks = new ConcurrentHashMap<>();
+    private final Map<String, AudioPlayer> activeJukeboxPlayers = new ConcurrentHashMap<>();
     private final Map<UUID, AudioPlayer> activeIncursionPlayers = new ConcurrentHashMap<>();
     // teamKey (lowercase) -> Group
     private final Map<String, Group> teamGroups = new ConcurrentHashMap<>();
@@ -88,9 +93,54 @@ public class TeamVoicechatIntegration implements VoicechatPlugin {
     private void onVoicechatServerStarted(VoicechatServerStartedEvent event) {
         this.serverApi = event.getVoicechat();
         registerIncursionVolumeCategory();
+        registerCustomDiscsVolumeCategory();
         loadIncursionMusicAsync();
+        loadCustomDiscTrackAsync("paradisus", "disc_paradisus.opus");
+        loadCustomDiscTrackAsync("styx", "disc_styx.opus");
+        loadCustomDiscTrackAsync("doomsday", "disc_doomsday.opus");
         syncAllTeams();
         plugin.getLogger().info("Grupos de voz dos times sincronizados no Simple Voice Chat!");
+    }
+
+    private void registerCustomDiscsVolumeCategory() {
+        if (serverApi == null) return;
+        try {
+            VolumeCategory cat = serverApi.volumeCategoryBuilder()
+                    .setId(CUSTOM_DISCS_CATEGORY)
+                    .setName("Discos Customizados")
+                    .setDescription("Músicas dos discos customizados em Jukeboxes")
+                    .build();
+            serverApi.registerVolumeCategory(cat);
+        } catch (Exception e) {
+            plugin.getLogger().warning("[VoiceChat] Nao foi possivel registrar categoria de volume de Discos: " + e.getMessage());
+        }
+    }
+
+    public void loadCustomDiscTrackAsync(String trackId, String resourceName) {
+        VoicechatServerApi api = this.serverApi;
+        if (api == null) return;
+        String key = trackId.toLowerCase(Locale.ROOT);
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            try {
+                File customFile = new File(plugin.getDataFolder(), resourceName);
+                InputStream in = customFile.exists()
+                        ? new FileInputStream(customFile)
+                        : plugin.getResource(resourceName);
+                if (in == null) {
+                    plugin.getLogger().warning("[VoiceChat] Recurso de disco nao encontrado: " + resourceName);
+                    return;
+                }
+                try (InputStream stream = new BufferedInputStream(in)) {
+                    short[] decoded = decodeVco1OpusStream(api, stream);
+                    if (decoded != null && decoded.length > 0) {
+                        customDiscTracks.put(key, decoded);
+                        plugin.getLogger().info("[VoiceChat] Disco customizado '" + key + "' carregado (" + (decoded.length / 48000) + "s)!");
+                    }
+                }
+            } catch (Exception e) {
+                plugin.getLogger().warning("[VoiceChat] Erro ao carregar disco '" + key + "': " + e.getMessage());
+            }
+        });
     }
 
     private void registerIncursionVolumeCategory() {
@@ -304,6 +354,88 @@ public class TeamVoicechatIntegration implements VoicechatPlugin {
             }
         }
         activeIncursionPlayers.clear();
+    }
+
+    private String jukeboxKey(Location loc) {
+        return loc.getWorld().getName() + ":" + loc.getBlockX() + ":" + loc.getBlockY() + ":" + loc.getBlockZ();
+    }
+
+    public boolean isCustomDiscReady(String trackId) {
+        short[] samples = customDiscTracks.get(trackId.toLowerCase(Locale.ROOT));
+        return this.serverApi != null && samples != null && samples.length > 0;
+    }
+
+    /**
+     * Toca uma faixa de disco customizado em uma Jukebox via LocationalAudioChannel (raio de 65 blocos).
+     */
+    public boolean playJukeboxTrack(String trackId, Location blockLoc, Runnable onStoppedCallback) {
+        if (blockLoc == null || blockLoc.getWorld() == null) {
+            return false;
+        }
+        VoicechatServerApi api = this.serverApi;
+        short[] samples = customDiscTracks.get(trackId.toLowerCase(Locale.ROOT));
+        if (api == null || samples == null || samples.length == 0) {
+            return false;
+        }
+        stopJukeboxAt(blockLoc);
+
+        String key = jukeboxKey(blockLoc);
+        LocationalAudioChannel channel = api.createLocationalAudioChannel(
+                UUID.randomUUID(),
+                api.fromServerLevel(blockLoc.getWorld()),
+                api.createPosition(blockLoc.getBlockX() + 0.5, blockLoc.getBlockY() + 0.5, blockLoc.getBlockZ() + 0.5)
+        );
+        if (channel == null) {
+            return false;
+        }
+        channel.setDistance(65.0f);
+        channel.setCategory(CUSTOM_DISCS_CATEGORY);
+
+        OpusEncoder encoder = api.createEncoder(OpusEncoderMode.AUDIO);
+        AudioPlayer audioPlayer = api.createAudioPlayer(channel, encoder, samples);
+        audioPlayer.setOnStopped(() -> {
+            activeJukeboxPlayers.remove(key, audioPlayer);
+            if (encoder != null && !encoder.isClosed()) {
+                encoder.close();
+            }
+            if (onStoppedCallback != null) {
+                Bukkit.getScheduler().runTask(plugin, onStoppedCallback);
+            }
+        });
+        activeJukeboxPlayers.put(key, audioPlayer);
+        audioPlayer.startPlaying();
+        return true;
+    }
+
+    public void stopJukeboxAt(Location blockLoc) {
+        if (blockLoc == null || blockLoc.getWorld() == null) {
+            return;
+        }
+        AudioPlayer existing = activeJukeboxPlayers.remove(jukeboxKey(blockLoc));
+        if (existing != null) {
+            try {
+                existing.stopPlaying();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    public boolean isJukeboxPlayingAt(Location blockLoc) {
+        if (blockLoc == null || blockLoc.getWorld() == null) {
+            return false;
+        }
+        AudioPlayer ap = activeJukeboxPlayers.get(jukeboxKey(blockLoc));
+        return ap != null && ap.isPlaying();
+    }
+
+    public void stopAllJukeboxMusic() {
+        for (AudioPlayer ap : new ArrayList<>(activeJukeboxPlayers.values())) {
+            try {
+                ap.stopPlaying();
+            } catch (Exception ignored) {
+            }
+        }
+        activeJukeboxPlayers.clear();
     }
 
     /**
