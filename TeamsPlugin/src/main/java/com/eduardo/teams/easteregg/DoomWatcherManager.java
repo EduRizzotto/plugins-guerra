@@ -1,6 +1,7 @@
 package com.eduardo.teams.easteregg;
 
 import com.destroystokyo.paper.profile.PlayerProfile;
+import com.destroystokyo.paper.profile.ProfileProperty;
 import com.eduardo.teams.TeamsPlugin;
 import org.bukkit.Bukkit;
 import org.bukkit.Color;
@@ -34,7 +35,10 @@ import java.util.concurrent.ThreadLocalRandom;
  */
 public class DoomWatcherManager {
 
-    private static final String SKIN_NAME = "Teba";
+    private static final UUID DOOM_PROFILE_UUID = UUID.fromString("a6f92a3c-4e11-4b88-9c7d-10952400d00f");
+    private static final String DOOM_PROFILE_NAME = "DoctorDoom";
+    private static final String DOOM_HEAD_TEXTURE =
+            "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvYWU4YmZkM2I3ZDQ1MzZjZDFkNzlkNzYyMWNhNzU1NWQ1MjdmNzI2ZTc3MmVhYWE5YjE3YjMwOTE4ZWQ0MDYzYSJ9fX0=";
     private static final int MIN_SPAWN_INTERVAL_SECONDS = 12 * 60; // 12 min
     private static final int MAX_SPAWN_INTERVAL_SECONDS = 25 * 60; // 25 min
     private static final int MAX_LIFETIME_TICKS = 60 * 20; // 60s se ninguem olhar
@@ -62,18 +66,15 @@ public class DoomWatcherManager {
 
     public DoomWatcherManager(TeamsPlugin plugin) {
         this.plugin = plugin;
-        loadSkinProfileAsync();
+        this.cachedProfile = createFixedDoomProfile();
         this.checkTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tickWatchers, 5L, 5L);
         scheduleNextSpawn();
     }
 
-    private void loadSkinProfileAsync() {
-        PlayerProfile profile = Bukkit.createProfile(SKIN_NAME);
-        profile.update().thenAccept(updated -> {
-            if (updated != null) {
-                this.cachedProfile = updated;
-            }
-        }).exceptionally(ex -> null);
+    private PlayerProfile createFixedDoomProfile() {
+        PlayerProfile profile = Bukkit.createProfile(DOOM_PROFILE_UUID, DOOM_PROFILE_NAME);
+        profile.setProperty(new ProfileProperty("textures", DOOM_HEAD_TEXTURE));
+        return profile;
     }
 
     private void scheduleNextSpawn() {
@@ -162,7 +163,7 @@ public class DoomWatcherManager {
     private ItemStack createDoomHead() {
         ItemStack head = new ItemStack(Material.PLAYER_HEAD);
         if (head.getItemMeta() instanceof SkullMeta meta) {
-            PlayerProfile profile = this.cachedProfile != null ? this.cachedProfile : Bukkit.createProfile(SKIN_NAME);
+            PlayerProfile profile = this.cachedProfile != null ? this.cachedProfile : createFixedDoomProfile();
             meta.setPlayerProfile(profile);
             head.setItemMeta(meta);
         }
